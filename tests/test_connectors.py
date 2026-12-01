@@ -5,6 +5,7 @@ from satimg.products.landsat.c2l1.landsat_c2l1_connector import LandsatC2L1Conne
 from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CConnector
 from satimg.connectors.connector_factory import get_connector
 from satimg.connectors._credentials import Credentials
+from satimg.connectors.connector import Connector
 
 
 class TestCredentials:
@@ -55,11 +56,44 @@ class TestConnectors:
         class _Client:
             def search(self, **kwargs):
                 calls.append(kwargs)
-                return type("_Search", (), {"items": lambda self: iter(())})()
+                return type("_Search", (), {"items_as_dicts": lambda self: iter(())})()
 
         monkeypatch.setattr(connector, "_client", _Client(), raising=False)
         connector.search()
         assert calls[0]["limit"] == connector.page_size == 1000
+
+    def test_iter_search_fetches_items_only_as_they_are_used(self, monkeypatch):
+        connector = get_connector("sentinel-1-grd")
+        fetched = []
+
+        def items():
+            for id in ("a", "b", "c"):
+                fetched.append(id)
+                yield {"id": id}
+
+        class _Client:
+            def search(self, **kwargs):
+                return type("_Search", (), {"items_as_dicts": lambda self: items()})()
+
+        monkeypatch.setattr(connector, "_client", _Client(), raising=False)
+        found = connector.iter_search(exclude_ids=["b"])
+        assert fetched == []
+        assert next(found) == {"id": "a"}
+        assert fetched == ["a"]
+        assert list(found) == [{"id": "c"}]
+        assert connector.search(exclude_ids=["b"]) == [{"id": "a"}, {"id": "c"}]
+
+    def test_iter_search_walks_search_by_default(self):
+        class _Connector(Connector):
+            def search(self, geojson=None, start_datetime=None, stop_datetime=None, **kwargs):
+                return [{"id": "a", "kwargs": kwargs, "geojson": geojson}]
+
+            def download(self, item, save_path):
+                ...
+
+        assert list(_Connector().iter_search({"type": "Point"}, platform="S1B")) == [
+            {"id": "a", "kwargs": {"platform": "S1B"}, "geojson": {"type": "Point"}}
+        ]
 
     def test_unknown_collection(self):
         with pytest.raises(ValueError, match="no connector"):
