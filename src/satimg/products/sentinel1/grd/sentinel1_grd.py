@@ -31,7 +31,8 @@ class Sentinel1GRD(SARProduct):
     ``elevation_angle``, ``slant_range_time``, ``height``) and its ``attrs`` the
     annotation's orbit state vectors (``orbit``), which the moving-target
     correction and heading conversions (:class:`~satimg.sar_product.SARProduct`)
-    work from. SAFE parsing itself lives in
+    work from. ``transformer`` places a target on the sea surface (the geoid), as a ship is; ``terrain_transformer`` is the
+    grid at its own heights. SAFE parsing itself lives in
     :mod:`satimg.products.sentinel1.grd.sentinel1_grd_parsing`.
     """
 
@@ -50,26 +51,16 @@ class Sentinel1GRD(SARProduct):
         )
         self._points = points
         self._geometry = SAROrbitGeometry(
-            sentinel1_grd_parsing.build_transformer(points), sentinel1_grd_parsing.build_fields(points),
-            attrs, shape,
+            sentinel1_grd_parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"]),
+            sentinel1_grd_parsing.build_fields(points), attrs, shape,
         )
 
-    def use_sea_level_transformer(self) -> Sentinel1GRD:
-        """Make this product's :attr:`transformer` (and its :attr:`geometry`) place targets on the sea surface, and return it.
-
-        By default the transformer is the geolocation grid as the product gives it, at the grid's own heights (a DEM's,
-        about 0 m over the sea). A ship floats on the geoid, tens of metres above the ellipsoid, and appears several
-        pixels away across track (see
-        :func:`~satimg.products.sentinel1.grd.sentinel1_grd_parsing.build_sea_level_transformer`). Use this for latitude /
-        longitude of ships, AIS positions, anything at sea level; land at a height above the geoid is then placed
-        ``dz / tan(incidence)`` metres off, where the default would be off by the geoid's height on top of that.
-        """
-        attrs = self._geometry.metadata.attrs
-        self._geometry = SAROrbitGeometry(
-            sentinel1_grd_parsing.build_sea_level_transformer(self._points, attrs["range_pixel_spacing"]),
-            sentinel1_grd_parsing.build_fields(self._points), attrs, (self._geometry.height, self._geometry.width),
-        )
-        return self
+    @cached_property
+    def terrain_transformer(self):
+        """The geolocation grid as the product ships it: each point's latitude / longitude at the grid's own ``height``
+        (a DEM's, about 0 m over the sea). :attr:`transformer`, the default, is the same grid for a target on the sea surface,
+        where a ship is; this one is for a target at the grid's height (a point on the terrain it describes)."""
+        return sentinel1_grd_parsing.build_transformer(self._points)
 
     @property
     def mode(self) -> str:

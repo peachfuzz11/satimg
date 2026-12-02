@@ -135,7 +135,7 @@ def read_geolocation(
 
 def build_transformer(points: list[dict]) -> GCPTransformer:
     """A :class:`~satimg.transform.gcp_transformer.GCPTransformer` (WGS84) from
-    :func:`read_geolocation`'s geolocation grid points."""
+    :func:`read_geolocation`'s geolocation grid points, as the product gives them: each at its own ``height``."""
     gcps = [
         GroundControlPoint(
             row=p["row"], col=p["col"], x=p["longitude"], y=p["latitude"], z=p["height"],

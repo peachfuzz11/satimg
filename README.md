@@ -294,14 +294,11 @@ across track and by up to 66.)
 
 The grid's latitude / longitude belong to its `height`, a DEM's (about 0 m over the sea) above the ellipsoid. A ship floats on
 the geoid, tens of metres higher, and in a ground-range image a target `dz` metres higher than the grid's point appears
-`dz / (tan(incidence) * range_pixel_spacing)` columns away: 5 to 6 pixels for a ship at 10 m pixels. For latitude /
-longitude of ships, AIS positions or anything else at sea level, switch the product:
+`dz / (tan(incidence) * range_pixel_spacing)` columns away: 5 to 6 pixels for a ship at 10 m pixels. So `transformer`, the
+default, is the grid moved to a target on the geoid (EGM96, bundled), where ships, AIS positions and the sea are. The grid
+as the product ships it, each point at its own height, is `product.terrain_transformer`.
 
-```python
-product.use_sea_level_transformer()   # transformer and geometry now place a target on the geoid (EGM96, bundled)
-```
-
-Land above the geoid is then `dz / tan(incidence)` off, where the default is off by the geoid's height on top of that.
+Land above the geoid is `dz / tan(incidence)` off in `transformer`; `terrain_transformer` is for a point at the grid's own height.
 
 ## Moving targets in SAR
 
