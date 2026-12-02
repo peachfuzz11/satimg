@@ -582,6 +582,17 @@ FishFarmMask().contains(lat, lon)          # at an offshore fish farm
 features_in_bbox(min_lon, min_lat, max_lon, max_lat)  # the port and harbor areas, e.g. for a map
 ```
 
+`LandMask` is OpenStreetMap's coastline, so rivers, canals and lakes count as land.
+`has_sea(geometry)` tells whether any of a GeoJSON footprint is sea, sampled on a grid
+about 1 km apart -- e.g. to skip scenes that are all land before downloading them.
+An inland scene whose only water is rivers or lakes has none:
+
+```python
+from satimg.masks.land_mask import has_sea
+
+has_sea(item["geometry"])  # False for a scene over the Rhine at Cologne
+```
+
 Each data file loads once per process (the ports take ~0.5 s), whatever the
 number of masks. Points a detection's centre would never quite hit are widened:
 an offshore turbine is a 50 m disc, a platform a 200 m disc, a fish farm a 250 m

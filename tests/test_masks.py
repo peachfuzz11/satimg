@@ -2,7 +2,7 @@ import numpy
 import pytest
 
 from satimg.masks.fishfarm_mask import FishFarmMask
-from satimg.masks.land_mask import LandMask
+from satimg.masks.land_mask import LandMask, has_sea
 from satimg.masks.platform_mask import PlatformMask
 from satimg.masks.port_mask import HarborMask, PortMask, features_in_bbox
 from satimg.masks.windfarm_mask import WindfarmMask
@@ -41,6 +41,35 @@ class TestEveryMask:
 
 def test_land():
     assert contains(LandMask(), COPENHAGEN_CITY_HALL, OPEN_SEA) == [True, False]
+
+
+def box(min_lon, min_lat, max_lon, max_lat):
+    return {"type": "Polygon", "coordinates": [[[min_lon, min_lat], [max_lon, min_lat], [max_lon, max_lat],
+                                                [min_lon, max_lat], [min_lon, min_lat]]]}
+
+
+class TestHasSea:
+    def test_a_coastal_scene(self):
+        assert has_sea(box(8.6, 52.8, 11.2, 54.4))  # Hamburg, reaching the Elbe estuary
+
+    def test_open_sea(self):
+        assert has_sea(box(3, 55, 5, 56))
+
+    def test_inland_scenes_with_only_rivers_have_none(self):
+        assert not has_sea(box(6.0, 50.3, 8.0, 51.6))  # the Rhine at Cologne
+        assert not has_sea(box(5, 25, 8, 27))  # the Sahara
+
+    def test_each_part_of_a_multipolygon(self):
+        inland, sea = box(5, 25, 8, 27)["coordinates"], box(3, 55, 5, 56)["coordinates"]
+        assert has_sea({"type": "MultiPolygon", "coordinates": [inland, sea]})
+        assert not has_sea({"type": "MultiPolygon", "coordinates": [inland]})
+
+    def test_sea_only_outside_the_footprint_doesnt_count(self):
+        # a band over land from Utrecht to Emmen, its bounding box taking in the IJsselmeer
+        band = {"type": "Polygon", "coordinates": [[[5.10, 52.09], [5.14, 52.09], [6.92, 52.78], [6.88, 52.78],
+                                                    [5.10, 52.09]]]}
+        assert not has_sea(band)
+        assert has_sea(box(5.10, 52.09, 6.92, 52.78))
 
 
 class TestWindfarmMask:
