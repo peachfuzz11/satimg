@@ -286,6 +286,23 @@ OLCI, ICEYE; stored to within a third of a pixel).
 
 Landsat's angle fields and NISAR's radar-grid fields are stored resampled to 32 x 32.
 
+### Sentinel-1 geolocation
+
+A GRD's `transformer` is a thin-plate spline through the annotation's geolocation grid: it returns every grid point exactly,
+and `latlon_to_rowcol` is sub-pixel. (A global polynomial fit misses the grid's own points by a median of 3 to 14 pixels
+across track and by up to 66.)
+
+The grid's latitude / longitude belong to its `height`, a DEM's (about 0 m over the sea) above the ellipsoid. A ship floats on
+the geoid, tens of metres higher, and in a ground-range image a target `dz` metres higher than the grid's point appears
+`dz / (tan(incidence) * range_pixel_spacing)` columns away: 5 to 6 pixels for a ship at 10 m pixels. For latitude /
+longitude of ships, AIS positions or anything else at sea level, switch the product:
+
+```python
+product.use_sea_level_transformer()   # transformer and geometry now place a target on the geoid (EGM96, bundled)
+```
+
+Land above the geoid is then `dz / tan(incidence)` off, where the default is off by the geoid's height on top of that.
+
 ## Moving targets in SAR
 
 A target moving towards or away from the radar is displaced along track in

@@ -138,8 +138,7 @@ class SAROrbitGeometry(SceneGeometry):
         """The local pixel grid at each pixel: ``(N, 2, 2)`` matrices taking
         a ``(d_row, d_col)`` step to ``(east, north)`` metres. Measured by
         stepping a pixel with ``rowcol_to_latlon`` -- smooth for every
-        transformer, where ``latlon_to_rowcol`` may snap to whole pixels
-        (:class:`~satimg.transform.gcp_transformer.GCPTransformer`) -- and
+        transformer -- and
         backwards where a forward step leaves the grid. Being local, it maps
         a shift to pixels wherever the shift lands, on the image or off it."""
         axes = sar.enu_axes(latlon[:, 0], latlon[:, 1])[:, :2]

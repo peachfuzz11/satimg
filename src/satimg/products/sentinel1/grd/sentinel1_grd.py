@@ -48,10 +48,28 @@ class Sentinel1GRD(SARProduct):
         points, attrs, shape = sentinel1_grd_parsing.read_geolocation(
             self._source, annotation, self._timestamp
         )
+        self._points = points
         self._geometry = SAROrbitGeometry(
             sentinel1_grd_parsing.build_transformer(points), sentinel1_grd_parsing.build_fields(points),
             attrs, shape,
         )
+
+    def use_sea_level_transformer(self) -> Sentinel1GRD:
+        """Make this product's :attr:`transformer` (and its :attr:`geometry`) place targets on the sea surface, and return it.
+
+        By default the transformer is the geolocation grid as the product gives it, at the grid's own heights (a DEM's,
+        about 0 m over the sea). A ship floats on the geoid, tens of metres above the ellipsoid, and appears several
+        pixels away across track (see
+        :func:`~satimg.products.sentinel1.grd.sentinel1_grd_parsing.build_sea_level_transformer`). Use this for latitude /
+        longitude of ships, AIS positions, anything at sea level; land at a height above the geoid is then placed
+        ``dz / tan(incidence)`` metres off, where the default would be off by the geoid's height on top of that.
+        """
+        attrs = self._geometry.metadata.attrs
+        self._geometry = SAROrbitGeometry(
+            sentinel1_grd_parsing.build_sea_level_transformer(self._points, attrs["range_pixel_spacing"]),
+            sentinel1_grd_parsing.build_fields(self._points), attrs, (self._geometry.height, self._geometry.width),
+        )
+        return self
 
     @property
     def mode(self) -> str:

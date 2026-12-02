@@ -13,13 +13,18 @@ from satimg.transform.transformer_utils import as_n2
 
 class GCPTransformer(Transformer):
     """Coordinate conversion backed by ground control points, for products
-    that ship nothing else (Sentinel-1 GRD). ``latlon_to_rowcol`` snaps to
-    whole pixels."""
+    that ship nothing else (Sentinel-1 GRD).
+
+    The points are fitted by a thin-plate spline, which passes through every one of them. (GDAL's default is a global
+    polynomial, which does not: on a Sentinel-1 scene it misses the geolocation grid's own points by 3 to 14 pixels in
+    the median across track and by up to 66.) Both directions are continuous: ``latlon_to_rowcol`` returns sub-pixel
+    coordinates, in the GDAL convention of ``rowcol_to_latlon`` (a pixel's centre is ``(row + 0.5, col + 0.5)``).
+    """
 
     def __init__(self, gcps, crs: CRS):
         self._gcps = list(gcps)
         self._crs = crs
-        self._transform = rasterio.transform.GCPTransformer(self._gcps)
+        self._transform = rasterio.transform.GCPTransformer(self._gcps, tps=True)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(crs={self._crs}, gcps={len(self._gcps)})"
@@ -42,5 +47,5 @@ class GCPTransformer(Transformer):
 
     def latlon_to_rowcol(self, coords: Coords) -> numpy.ndarray:
         ll = as_n2(coords)
-        rows, cols = self._transform.rowcol(ll[:, 1].tolist(), ll[:, 0].tolist())
-        return numpy.column_stack((numpy.asarray(rows), numpy.asarray(cols)))
+        rows, cols = self._transform.rowcol(ll[:, 1].tolist(), ll[:, 0].tolist(), op=float)
+        return numpy.column_stack((numpy.asarray(rows, dtype=float), numpy.asarray(cols, dtype=float)))

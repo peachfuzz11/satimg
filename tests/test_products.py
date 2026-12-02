@@ -265,8 +265,7 @@ def test_sentinel1_correct_position(sentinel1_iw):
     corrected_lat, corrected_lon = sentinel1_iw.correct_position(lat, lon, 10.0, look)
     corrected_rowcol = sentinel1_iw.transformer.latlon_to_rowcol((corrected_lat, corrected_lon))[0]
 
-    # GCPTransformer's polynomial GCP fit isn't an exact sub-pixel round-trip,
-    # so check against a 1-pixel tolerance rather than the raw float shift.
+    # a 1-pixel tolerance: the shift is computed on the local pixel grid, not exactly in the transformer's.
     assert corrected_rowcol[0] == pytest.approx(rowcol[0] - d_row, abs=1.0)
     assert corrected_rowcol[1] == pytest.approx(rowcol[1] - d_col, abs=1.0)
 
