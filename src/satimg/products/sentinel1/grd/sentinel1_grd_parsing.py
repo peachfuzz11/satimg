@@ -15,9 +15,11 @@ import datetime
 import re
 from xml.etree import ElementTree
 
+import numpy
 from rasterio.control import GroundControlPoint
 from rasterio.crs import CRS
 
+from satimg.geoid import geoid_height
 from satimg.metadata.grids import grid_from_points
 from satimg.source.source import Source
 from satimg.transform.gcp_transformer import GCPTransformer
@@ -121,6 +123,7 @@ def read_geolocation(
         "platform_heading": float(root.findtext(".//platformHeading")),
         "pass": root.findtext(".//pass"),
         "azimuth_pixel_spacing": float(root.findtext(".//azimuthPixelSpacing")),
+        "range_pixel_spacing": float(root.findtext(".//rangePixelSpacing")),
         "orbit": orbit(root, epoch),
     }
     shape = (
@@ -132,12 +135,34 @@ def read_geolocation(
 
 def build_transformer(points: list[dict]) -> GCPTransformer:
     """A :class:`~satimg.transform.gcp_transformer.GCPTransformer` (WGS84) from
-    :func:`read_geolocation`'s geolocation grid points."""
+    :func:`read_geolocation`'s geolocation grid points, as the product gives them: each at its own ``height``."""
     gcps = [
         GroundControlPoint(
             row=p["row"], col=p["col"], x=p["longitude"], y=p["latitude"], z=p["height"],
         )
         for p in points
+    ]
+    return GCPTransformer(gcps, CRS.from_epsg(4326))
+
+
+def build_sea_level_transformer(points: list[dict], range_pixel_spacing: float) -> GCPTransformer:
+    """A :class:`~satimg.transform.gcp_transformer.GCPTransformer` for a target on the sea surface.
+
+    The grid's latitude / longitude belong to its ``height`` above the ellipsoid (a DEM's, about 0 m over the sea). A ship
+    floats on the geoid (:func:`~satimg.geoid.geoid_height`, tens of metres above the ellipsoid), and a target ``dz``
+    metres higher than the grid's point appears ``dz / tan(incidence)`` metres further along the range: in the ground-range
+    image, ``dz / (tan(incidence) * range_pixel_spacing)`` pixels in the column. Every grid point is moved by that; rows
+    stay. (Measured on xView3's ships: placed at the grid's 0 m they sat 5 to 6 pixels off across track, on the geoid
+    within 1.)"""
+    lat = numpy.array([p["latitude"] for p in points])
+    lon = numpy.array([p["longitude"] for p in points])
+    sea = geoid_height(lat, lon)
+    height = numpy.array([p["height"] for p in points])
+    incidence = numpy.radians([p["incidence_angle"] for p in points])
+    shift = (height - sea) / (numpy.tan(incidence) * range_pixel_spacing)
+    gcps = [
+        GroundControlPoint(row=p["row"], col=p["col"] + d, x=p["longitude"], y=p["latitude"], z=z)
+        for p, d, z in zip(points, shift, sea, strict=True)
     ]
     return GCPTransformer(gcps, CRS.from_epsg(4326))
 

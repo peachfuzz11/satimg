@@ -31,7 +31,8 @@ class Sentinel1GRD(SARProduct):
     ``elevation_angle``, ``slant_range_time``, ``height``) and its ``attrs`` the
     annotation's orbit state vectors (``orbit``), which the moving-target
     correction and heading conversions (:class:`~satimg.sar_product.SARProduct`)
-    work from. SAFE parsing itself lives in
+    work from. ``transformer`` places a target on the sea surface (the geoid), as a ship is; ``terrain_transformer`` is the
+    grid at its own heights. SAFE parsing itself lives in
     :mod:`satimg.products.sentinel1.grd.sentinel1_grd_parsing`.
     """
 
@@ -48,10 +49,18 @@ class Sentinel1GRD(SARProduct):
         points, attrs, shape = sentinel1_grd_parsing.read_geolocation(
             self._source, annotation, self._timestamp
         )
+        self._points = points
         self._geometry = SAROrbitGeometry(
-            sentinel1_grd_parsing.build_transformer(points), sentinel1_grd_parsing.build_fields(points),
-            attrs, shape,
+            sentinel1_grd_parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"]),
+            sentinel1_grd_parsing.build_fields(points), attrs, shape,
         )
+
+    @cached_property
+    def terrain_transformer(self):
+        """The geolocation grid as the product ships it: each point's latitude / longitude at the grid's own ``height``
+        (a DEM's, about 0 m over the sea). :attr:`transformer`, the default, is the same grid for a target on the sea surface,
+        where a ship is; this one is for a target at the grid's height (a point on the terrain it describes)."""
+        return sentinel1_grd_parsing.build_transformer(self._points)
 
     @property
     def mode(self) -> str:

@@ -49,9 +49,7 @@ class Transformer(abc.ABC):
         a UTM zone (grid convergence); anything at all on a polar
         stereographic grid. Found by stepping a short way north from each
         point and seeing where that lands in pixels, so it holds for any
-        transformer whose :meth:`latlon_to_rowcol` is sub-pixel (not a
-        :class:`~satimg.transform.gcp_transformer.GCPTransformer`, which snaps to whole
-        pixels).
+        transformer whose :meth:`latlon_to_rowcol` is sub-pixel.
         """
         rc = as_n2(coords)
         latlon = self.rowcol_to_latlon(rc)

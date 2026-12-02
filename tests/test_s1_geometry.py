@@ -78,3 +78,39 @@ def test_vectorised_doppler_shift(sentinel1_iw, geometry):
     assert shifts.shape == (len(rowcols),)
     for rowcol, shift in zip(rowcols, shifts):
         assert shift == pytest.approx(geometry.doppler_azimuth_shift_m(tuple(rowcol), 7.5, 73.0))
+
+
+@pytest.mark.parametrize("which", ["transformer", "terrain_transformer"])
+def test_gcp_transformer_passes_through_the_geolocation_grid(sentinel1_iw, which):
+    # a thin-plate spline: every grid point comes back exactly (a global polynomial misses them by pixels)
+    transformer = getattr(sentinel1_iw, which)
+    gcps = transformer._gcps
+    latlon = numpy.array([(g.y, g.x) for g in gcps])
+    numpy.testing.assert_allclose(transformer.latlon_to_rowcol(latlon), [(g.row, g.col) for g in gcps], atol=1e-3)
+    # between two grid points: a sub-pixel position, not a snapped one
+    mid = transformer.latlon_to_rowcol(latlon[10:12].mean(0))[0]
+    assert abs(mid[1] - round(mid[1])) > 1e-3 or abs(mid[0] - round(mid[0])) > 1e-3
+
+
+def test_the_default_transformer_is_the_grid_moved_to_where_a_ship_appears(sentinel1_iw):
+    from satimg.geoid import geoid_height
+
+    attrs = sentinel1_iw.metadata.attrs
+    terrain, default = sentinel1_iw.terrain_transformer._gcps, sentinel1_iw.transformer._gcps
+    for g, m, (h, inc) in zip(terrain, default, _heights_and_incidence(sentinel1_iw, terrain), strict=True):
+        shift = (h - float(geoid_height(g.y, g.x))) / (numpy.tan(numpy.radians(inc)) * attrs["range_pixel_spacing"])
+        assert m.row == g.row and m.col == pytest.approx(g.col + shift, abs=1e-6)
+        assert (m.x, m.y) == (g.x, g.y)
+    # the stored geometry is the default one
+    assert sentinel1_iw.geometry.transformer is sentinel1_iw.transformer
+    # a ship at sea comes out in other columns than a point at the grid's own height
+    lat, lon = terrain[len(terrain) // 2].y, terrain[len(terrain) // 2].x
+    assert abs(sentinel1_iw.transformer.latlon_to_rowcol((lat, lon))[0, 1]
+               - sentinel1_iw.terrain_transformer.latlon_to_rowcol((lat, lon))[0, 1]) > 1.0
+
+
+def _heights_and_incidence(product, gcps):
+    rows = [g.row for g in gcps]
+    cols = [g.col for g in gcps]
+    return zip(product.metadata.height.at(numpy.column_stack((rows, cols))),
+               product.metadata.incidence_angle.at(numpy.column_stack((rows, cols))), strict=True)
