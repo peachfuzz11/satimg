@@ -582,6 +582,19 @@ FishFarmMask().contains(lat, lon)          # at an offshore fish farm
 features_in_bbox(min_lon, min_lat, max_lon, max_lat)  # the port and harbor areas, e.g. for a map
 ```
 
+`LandMask` is OpenStreetMap's coastline, so rivers, canals and lakes count as land.
+`LandMask().covers(geometry)` tells whether a GeoJSON footprint is all land -- e.g. to
+skip a scene before downloading it. Sea within `margin` metres (default 250) counts, so
+the answer errs towards keeping a scene. Cells of 0.1 degrees that are all land or all
+sea answer from a bundled grid (`land_cells.npy.gz`, built by
+`scripts/build_land_cells.py`); only the coast cells a footprint's edge cuts are tested
+point by point. A Sentinel-1 scene takes well under a millisecond, and an inland
+scene never loads the land mask itself:
+
+```python
+LandMask().covers(item["geometry"])  # True for a scene over the Rhine at Cologne
+```
+
 Each data file loads once per process (the ports take ~0.5 s), whatever the
 number of masks. Points a detection's centre would never quite hit are widened:
 an offshore turbine is a 50 m disc, a platform a 200 m disc, a fish farm a 250 m
@@ -595,7 +608,7 @@ filter on the tags. `satimg.prediction.context.context_tags(lat,
 lon, year=None)` gives the same tags for any points.
 
 The data is rebuilt by `scripts/build_ports.py`, `scripts/build_windfarms.py`,
-`scripts/build_platforms.py` and `scripts/build_fishfarms.py`.
+`scripts/build_platforms.py`, `scripts/build_fishfarms.py` and `scripts/build_land_cells.py`.
 
 Data: ports, harbors, berths, oil terminals, platforms, and wind and fish farms
 outside EMODnet's © OpenStreetMap contributors, available under the

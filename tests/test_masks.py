@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import numpy
 import pytest
 
@@ -41,6 +43,54 @@ class TestEveryMask:
 
 def test_land():
     assert contains(LandMask(), COPENHAGEN_CITY_HALL, OPEN_SEA) == [True, False]
+
+
+def box(min_lon, min_lat, max_lon, max_lat):
+    return {"type": "Polygon", "coordinates": [[[min_lon, min_lat], [max_lon, min_lat], [max_lon, max_lat],
+                                                [min_lon, max_lat], [min_lon, min_lat]]]}
+
+
+class TestCovers:
+    def test_a_coastal_scene_is_not_all_land(self):
+        assert not LandMask().covers(box(8.6, 52.8, 11.2, 54.4))  # Hamburg, reaching the Elbe estuary
+
+    def test_open_sea(self):
+        assert not LandMask().covers(box(3, 55, 5, 56))
+
+    def test_inland_scenes_with_only_rivers_are_all_land(self):
+        assert LandMask().covers(box(6.0, 50.3, 8.0, 51.6))  # the Rhine at Cologne
+
+    @patch.object(LandMask, "_contains", side_effect=AssertionError("tested points"))
+    def test_cells_all_land_answer_without_testing_points(self, _):
+        assert LandMask().covers(box(5, 25, 8, 27))  # the Sahara
+
+    @patch.object(LandMask, "_contains", side_effect=AssertionError("tested points"))
+    def test_a_sea_cell_inside_answers_without_testing_points(self, _):
+        assert not LandMask().covers(box(3, 55, 5, 56))
+
+    def test_a_small_footprint_cut_by_the_coast(self):
+        assert not LandMask().covers(box(12.56, 55.67, 12.62, 55.69))  # Copenhagen and the Øresund
+
+    def test_sea_within_the_margin_counts(self):
+        # ending 150 m inland of the North Sea at Noordwijk
+        near_coast = box(4.4814, 52.29, 4.5214, 52.31)
+        assert LandMask().covers(near_coast, margin=0)
+        assert not LandMask().covers(near_coast)
+
+    def test_each_part_of_a_multipolygon(self):
+        inland, sea = box(5, 25, 8, 27)["coordinates"], box(3, 55, 5, 56)["coordinates"]
+        assert not LandMask().covers({"type": "MultiPolygon", "coordinates": [inland, sea]})
+        assert LandMask().covers({"type": "MultiPolygon", "coordinates": [inland]})
+
+    def test_sea_only_outside_the_footprint_doesnt_count(self):
+        # a band over land from Utrecht to Emmen, its bounding box taking in the IJsselmeer
+        band = {"type": "Polygon", "coordinates": [[[5.10, 52.09], [5.14, 52.09], [6.92, 52.78], [6.88, 52.78],
+                                                    [5.10, 52.09]]]}
+        assert LandMask().covers(band)
+        assert not LandMask().covers(box(5.10, 52.09, 6.92, 52.78))
+
+    def test_beyond_the_antimeridian_is_cut_off(self):
+        assert not LandMask().covers(box(179.5, -30, 180.5, -29))
 
 
 class TestWindfarmMask:
