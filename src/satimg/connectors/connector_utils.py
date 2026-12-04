@@ -20,9 +20,10 @@ def stream(session: requests.Session, url: str, out) -> None:
             out.write(block)
 
 
-def stream_to_zip(session: requests.Session, members: dict[str, str], save_path: str) -> str:
+def stream_to_zip(session: requests.Session, members: dict[str, str | bytes], save_path: str) -> str:
     """Stream each ``{archive name: url}`` of ``members`` into a zip at
-    ``save_path``, members *stored* -- rasters are compressed already, and
+    ``save_path`` -- or write it, if given its ``bytes`` (a STAC item the
+    search already fetched) rather than a URL -- members *stored* -- rasters are compressed already, and
     GDAL reads stored members in place at file speed (see
     :class:`~satimg.source.zip_source.ZipSource`). Written as a ``.part``
     file and only renamed into place once whole, so a failed download never
@@ -31,9 +32,12 @@ def stream_to_zip(session: requests.Session, members: dict[str, str], save_path:
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED) as archive:
             for name, url in members.items():
-                logger.debug("fetching %s: %s", name, url)
+                logger.debug("fetching %s: %s", name, "<bytes>" if isinstance(url, bytes) else url)
                 with archive.open(name, "w", force_zip64=True) as out:
-                    stream(session, url, out)
+                    if isinstance(url, bytes):
+                        out.write(url)
+                    else:
+                        stream(session, url, out)
     except BaseException:
         if os.path.exists(partial):
             os.remove(partial)

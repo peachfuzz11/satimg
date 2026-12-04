@@ -44,6 +44,10 @@ from satimg.products.modis.qkm.modis_qkm import ModisQKM
 from satimg.products.modis.qkm.modis_qkm_connector import ModisQKMConnector
 from satimg.products.nisar.gcov.nisar_gcov import NisarGCOV
 from satimg.products.nisar.gcov.nisar_gcov_connector import NisarGCOVConnector
+from satimg.products.planet.ortho.planet_ortho import PlanetOrtho
+from satimg.products.planet.ortho.planet_ortho_connector import PlanetOrthoConnector
+from satimg.products.satellogic.l1.satellogic_l1 import SatellogicL1
+from satimg.products.satellogic.l1.satellogic_l1_connector import SatellogicL1Connector
 from satimg.products.sentinel1.grd.sentinel1_grd import Sentinel1GRD
 from satimg.products.sentinel1.grd.sentinel1_grd_asf_connector import (
     Sentinel1GRDASFConnector,
@@ -57,6 +61,8 @@ from satimg.products.sentinel3.olci.sentinel3_olci_connector import (
 )
 from satimg.products.umbra.gec.umbra_gec import UmbraGEC
 from satimg.products.umbra.gec.umbra_gec_connector import UmbraGECConnector
+from satimg.products.vantor.visual.vantor_visual import VantorVisual
+from satimg.products.vantor.visual.vantor_visual_connector import VantorVisualConnector
 from satimg.products.viirs.dnb.viirs_dnb import ViirsDNB
 from satimg.products.viirs.dnb.viirs_dnb_connector import ViirsDNBConnector
 from satimg.registry import UnknownProductError, scene_key
@@ -80,10 +86,13 @@ __all__ = [
     "LandsatC2L1",
     "ModisQKM",
     "NisarGCOV",
+    "PlanetOrtho",
+    "SatellogicL1",
     "Sentinel1GRD",
     "Sentinel2L1C",
     "Sentinel3OLCI",
     "UmbraGEC",
+    "VantorVisual",
     "ViirsDNB",
     # tiling
     "Window",
@@ -106,11 +115,14 @@ __all__ = [
     "LandsatC2L1Connector",
     "ModisQKMConnector",
     "NisarGCOVConnector",
+    "PlanetOrthoConnector",
+    "SatellogicL1Connector",
     "Sentinel1GRDConnector",
     "Sentinel1GRDASFConnector",
     "Sentinel2L1CConnector",
     "Sentinel3OLCIConnector",
     "UmbraGECConnector",
+    "VantorVisualConnector",
     "ViirsDNBConnector",
     # prediction
     "Detector",

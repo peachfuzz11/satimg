@@ -8,7 +8,8 @@ where a window came from.
 Supported products: Sentinel-1 GRD (IW / EW), Sentinel-2 L1C, Landsat C2 L1,
 NISAR L2 GCOV, VIIRS Day/Night Band L1B (NOAA-20 / NOAA-21, near-real-time),
 MODIS 250 m L1B (Terra and Aqua), Sentinel-3 OLCI EFR, Umbra GEC,
-Capella GEC and ICEYE GRD (metre-scale X-band SAR open data).
+Capella GEC and ICEYE GRD (metre-scale X-band SAR open data), and Vantor,
+Planet and Satellogic (sub-metre to metre-scale optical open data).
 
 ## Concepts
 
@@ -421,6 +422,74 @@ reads them all (~10 s). Umbra's catalogue lags its bucket by a few months.
 An ICEYE download is the GRD alone (~100 MB for a spotlight, up to ~1 GB
 for a stripmap); it carries its own metadata.
 
+## Vantor, Planet and Satellogic
+
+Three commercial optical constellations publish part of their imagery as
+open data, each as a static STAC catalogue, downloadable with no account:
+
+| | Satellites | Resolution | What | Licence |
+|---|---|---|---|---|
+| **Vantor** (formerly Maxar) | WorldView, GeoEye, Legion | ~0.3-0.5 m | Disasters, before and after | CC BY-NC 4.0 |
+| **Planet** | Pelican, SkySat, PlanetScope | ~0.5 m (3 m PlanetScope) | Disasters, before and after | CC BY-NC 4.0 |
+| **Satellogic** EarthView | NewSat | 1 m | Wide-area tiles, July-December 2022 | CC BY 4.0 |
+
+**CC BY-NC** means non-commercial use only: research, humanitarian work and
+the like, not a paid product or service. **CC BY** allows commercial use.
+All three ask to be credited. Every product carries its licence in
+`metadata.attrs["license"]`.
+
+Vantor and Planet image disasters, not the whole sea: a handful to a few
+dozen scenes per event, ports and coasts included when the disaster is
+coastal. At these resolutions a ship is tens to hundreds of pixels long.
+
+```python
+product = satimg.open("B040001101034010")              # Vantor: .tif + .json (+ .jpg)
+product.raw                  # uint8 RGB, the only image Vantor publishes: raw == visual
+product.visual               # the same three bands
+
+product = satimg.open("20261124_155042_89_300a")       # Planet: .json + _visual.tif (+ analytic)
+product.raw                  # uint16, every band (blue, green, red, nir, ...) -- if downloaded,
+                             # else the visual's RGB; attrs["raw_asset"] says which
+product.visual               # Planet's true-colour image, uint8 RGB
+
+product = satimg.open("20220701_191118_SN27_11N_302226_4501997")   # Satellogic tile
+product.raw                  # uint16 top-of-atmosphere reflectance: red, green, blue, nir
+product.visual               # Satellogic's true-colour image, uint8 RGB
+
+product.metadata.attrs       # platform, off_nadir, sun_elevation, cloud_cover, license, ...
+```
+
+Each product folder holds the STAC item (`<id>.json`, Satellogic's
+`<id>_metadata.json`) beside the images, as the connectors write it; open
+the folder or the zip. A Vantor image is a whole strip on an EPSG:4326 grid,
+black where the strip leaves the grid's rectangle (its footprint is that
+rectangle). Planet scenes and Satellogic tiles are on north-up UTM grids.
+All have overviews, so `visual_overview` and `thumbnail` stay cheap. The
+metadata is scene values only -- no per-pixel fields.
+
+`get_connector("vantor-visual")` / `"planet-ortho"` / `"satellogic-l1"`:
+
+```python
+connector = get_connector("planet-ortho")                 # or analytic=True for every band
+items = connector.search(geojson=aoi, start_datetime=t0, stop_datetime=t1)
+connector.download(items[0], "/data/scene.zip")
+```
+
+Vantor's and Planet's catalogues are one branch per disaster, named for it
+but holding images from months or years before it, so `search` reads every
+item each time: a few hundred files, 5-15 s. Planet's mosaics are left out:
+only scenes are listed. A Vantor download is the strip plus its quick-look
+(tens to hundreds of MB). A Planet download is the visual image, the
+usable-data mask (`_udm2.tif`) and the quick-look; the analytic image is
+several times bigger (a Pelican scene: ~0.7 GB visual, ~4 GB pan-sharpened),
+so it comes only with `analytic=True`.
+
+Satellogic's catalogue branches by day, and a day lists 20,000-60,000
+tiles. A tile's id carries its UTM zone and corner, so `search` keeps only
+the tiles near the area before fetching any: ~10 s a day. Give it a time
+range -- each day's list is several MB, and without one it reads all 180
+days. A tile download is a few hundred KB.
+
 ## VIIRS Day/Night Band
 
 The VIIRS Day/Night Band sees light at night down to a few nW / (cm^2 sr):
@@ -512,7 +581,8 @@ and downloads with the same CDSE account as Sentinel-1 / -2.
 ## Downloading
 
 `search` is anonymous; `download` needs a (free) account for the archive --
-except Umbra, Capella and ICEYE, which need none at all.
+except the open-data catalogues (Umbra, Capella, ICEYE, Vantor, Planet and
+Satellogic), which need none at all.
 Pass credentials to the connector, or set environment variables
 (`CDSE_USERNAME` / `CDSE_PASSWORD` for Copernicus, `USGS_USERNAME` /
 `USGS_PASSWORD` / optional `USGS_TOKEN` for USGS, `EARTHDATA_TOKEN` -- or
@@ -656,7 +726,8 @@ satimg/
                · transformer_factory · transformer_utils   pixel <-> lat/lon, one module per kind
   source/      source · local_source · zip_source · source_factory
                                          where a product's files live (dir, file, zip)
-  readers/     raster · hdf5 · vrt · thumbnail  file IO shared by the products
+  readers/     raster · hdf5 · vrt · thumbnail · stac_item
+                                         file IO shared by the products
   metadata/    field · metadata · patch_meta · grids   per-pixel metadata fields
   masks/       mask · land_mask · port_mask · platform_mask · windfarm_mask · fishfarm_mask
   products/    <constellation>/<product>/: <constellation>_<product>.py, _connector.py,

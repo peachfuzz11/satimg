@@ -4,7 +4,7 @@ import pytest
 
 from satimg.connectors.connector_factory import get_connector
 from satimg.connectors.static_stac_connector import StaticSTACConnector
-from satimg.connectors.static_stac_utils import link_period
+from satimg.connectors.static_stac_utils import absolute_assets, link_period
 
 UTC = datetime.timezone.utc
 
@@ -119,3 +119,46 @@ def test_factory_knows_the_open_catalogues():
     assert get_connector("umbra-gec").CATALOG.endswith("/stac/catalog.json")
     assert "by-datetime" in get_connector("capella-gec").CATALOG
     assert get_connector("iceye-grd").CATALOG.endswith("/collections/iceye-sar.json")
+    assert get_connector("vantor-visual").CATALOG.startswith("https://vantor-opendata.")
+    assert get_connector("planet-ortho").CATALOG.endswith("/planet/disasterdata/catalog.json")
+    assert get_connector("satellogic-l1").CATALOG.startswith("https://satellogic-earthview.")
+    assert get_connector("planet-ortho", analytic=True).analytic
+
+
+class _Undated(_Connector):
+    """Branches named for something else: never skipped by date."""
+
+    def _period(self, link):
+        return None
+
+
+def test_a_catalogue_can_turn_date_pruning_off():
+    connector = _Undated()
+    items = connector.search(start_datetime=datetime.datetime(2025, 1, 1), stop_datetime=datetime.datetime(2025, 1, 31))
+    assert [i["id"] for i in items] == ["c", "b"]
+    assert "https://bucket/stac/2024/catalog.json" in connector.session.urls  # walked, though its name says 2024
+
+
+class _Located(_Connector):
+    """Item URLs that tell where the item is: ``c`` is at lon 50."""
+
+    def _footprint(self, href):
+        import shapely.geometry
+
+        lon = 50 if "/c/" in href else 0
+        return shapely.geometry.box(lon, 0, lon + 1, 1)
+
+
+def test_items_outside_the_area_by_their_url_are_never_fetched():
+    connector = _Located()
+    items = connector.search(geojson={"type": "Point", "coordinates": [50.5, 0.5]})
+    assert [i["id"] for i in items] == ["c"]
+    fetched = {u for u in connector.session.urls if not u.endswith("catalog.json")}
+    assert fetched == {"https://bucket/stac/2025/2025-01/c/c.json"}
+
+
+def test_asset_hrefs_are_made_absolute_but_empty_ones_stay_empty():
+    item = {"assets": {"a": {"href": "./a.tif"}, "b": {"href": "https://elsewhere/b.tif"}, "c": {"href": ""}}}
+    absolute_assets(item, "https://bucket/x/item/item.json")
+    assert [a["href"] for a in item["assets"].values()] == [
+        "https://bucket/x/item/a.tif", "https://elsewhere/b.tif", ""]
