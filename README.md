@@ -784,4 +784,6 @@ uv run pytest tests/test_geometry.py tests/test_tiling.py   # just the fast ones
 ```
 
 Integration tests run against minified scenes under `tests/data/` — real
-georeferencing and metadata, zeroed pixels.
+georeferencing and metadata, zeroed pixels — and, for the open-data optical
+products (Vantor, Planet, Satellogic), real pixels too: a 512 x 512 window
+of each image (a Satellogic tile whole), cut by `tests/minify_optical.py`.

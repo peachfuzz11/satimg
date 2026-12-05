@@ -1,0 +1,178 @@
+{
+ "id": "20220701_191118_SN27_11N_302226_4501997",
+ "type": "Feature",
+ "properties": {
+  "gsd": 1.0,
+  "proj:epsg": "32611",
+  "platform": "newsat27",
+  "grid:code": "11N-302226_4501997",
+  "satl:altitude": 495.9754116900649,
+  "satl:altitude_units": "km",
+  "satl:product_name": "L1",
+  "view:azimuth": 98.53481735034768,
+  "view:off_nadir": 19.003032778291452,
+  "view:sun_azimuth": 145.46597838551702,
+  "view:sun_elevation": 69.53276384226162,
+  "license": "CC-BY-4.0",
+  "datetime": "2022-07-01T19:11:18.753643+00:00",
+  "providers": [
+   {
+    "name": "Satellogic",
+    "roles": [
+     "processor",
+     "producer",
+     "licensor"
+    ],
+    "url": "https://www.satellogic.com"
+   },
+   {
+    "name": "Amazon Web Services",
+    "description": "AWS Open Data Sponsorship Program, hosting the dataset.",
+    "roles": [
+     "host"
+    ],
+    "url": "https://registry.opendata.aws/"
+   }
+  ],
+  "proj:shape": [
+   384,
+   384
+  ],
+  "proj:transform": [
+   1.0,
+   0.0,
+   302226.0,
+   0.0,
+   -1.0,
+   4501997.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ },
+ "links": [
+  {
+   "rel": "parent",
+   "type": "application/json",
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/stac/2022/2022-07/2022-07-01/catalog.json"
+  },
+  {
+   "rel": "root",
+   "type": "application/json",
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/stac/catalog.json"
+  },
+  {
+   "rel": "self",
+   "type": "application/geo+json",
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/data/json/zone=11N/region=302226_4501997/date=2022-07-01/20220701_191118_SN27_11N_302226_4501997_metadata.json"
+  }
+ ],
+ "stac_version": "1.0.0",
+ "stac_extensions": [
+  "https://stac-extensions.github.io/projection/v1.1.0/schema.json",
+  "https://stac-extensions.github.io/eo/v1.1.0/schema.json",
+  "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+  "https://stac-extensions.github.io/grid/v1.1.0/schema.json"
+ ],
+ "assets": {
+  "preview": {
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/data/png/zone=11N/region=302226_4501997/date=2022-07-01/20220701_191118_SN27_11N_302226_4501997_preview.png",
+   "type": "image/png",
+   "roles": [
+    "overview"
+   ]
+  },
+  "visual": {
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/data/tif/zone=11N/region=302226_4501997/date=2022-07-01/20220701_191118_SN27_11N_302226_4501997_VISUAL.tif",
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "roles": [
+    "data",
+    "visual"
+   ],
+   "eo:bands": [
+    {
+     "name": "Red",
+     "common_name": "red"
+    },
+    {
+     "name": "Green",
+     "common_name": "green"
+    },
+    {
+     "name": "Blue",
+     "common_name": "blue"
+    },
+    {
+     "name": "NIR",
+     "common_name": "nir"
+    }
+   ]
+  },
+  "analytic": {
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/data/tif/zone=11N/region=302226_4501997/date=2022-07-01/20220701_191118_SN27_11N_302226_4501997_TOA.tif",
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "roles": [
+    "data",
+    "reflectance"
+   ],
+   "eo:bands": [
+    {
+     "name": "Red",
+     "common_name": "red"
+    },
+    {
+     "name": "Green",
+     "common_name": "green"
+    },
+    {
+     "name": "Blue",
+     "common_name": "blue"
+    },
+    {
+     "name": "NIR",
+     "common_name": "nir"
+    }
+   ]
+  },
+  "thumbnail": {
+   "href": "https://satellogic-earthview.s3.us-west-2.amazonaws.com/data/png/zone=11N/region=302226_4501997/date=2022-07-01/20220701_191118_SN27_11N_302226_4501997_thumbnail.png",
+   "type": "image/png",
+   "roles": [
+    "thumbnail"
+   ]
+  }
+ },
+ "bbox": [
+  -119.3390104470062,
+  40.641694568114026,
+  -119.33435209856353,
+  40.645242932673085
+ ],
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     -119.33435209856353,
+     40.64178643170927
+    ],
+    [
+     -119.33447258899146,
+     40.645242932673085
+    ],
+    [
+     -119.3390104470062,
+     40.64515105793756
+    ],
+    [
+     -119.33888972288341,
+     40.641694568114026
+    ],
+    [
+     -119.33435209856353,
+     40.64178643170927
+    ]
+   ]
+  ]
+ }
+}

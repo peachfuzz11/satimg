@@ -1,5 +1,9 @@
+"""SatellogicL1 against a real EarthView tile (Nevada, 2022-07-01), kept
+whole by ``tests/minify_optical.py`` -- a tile is 384 x 384 already."""
+
 import datetime
 import json
+import shutil
 import zipfile
 
 import numpy
@@ -12,82 +16,95 @@ from satimg.products.satellogic.l1.satellogic_l1_connector import SatellogicL1Co
 from satimg.products.satellogic.l1.satellogic_l1_parsing import footprint_from_name
 from satimg.readers.thumbnail import THUMBNAIL_SIZE
 from satimg.registry import resolve
-from tests import satellogic_fixture as fx
+from tests.conftest import PRODUCT_PATHS
+
+FOLDER = PRODUCT_PATHS["satellogic"]
+NAME = FOLDER.name
 
 
 @pytest.fixture(scope="module")
-def folder(tmp_path_factory):
-    return fx.build(tmp_path_factory.mktemp("satellogic"))
-
-
-@pytest.fixture(scope="module")
-def product(folder):
-    with satimg.open(str(folder)) as p:
+def product():
+    with satimg.open(str(FOLDER)) as p:
         yield p
 
 
-@pytest.mark.parametrize("name", [fx.NAME, "20221120_101010_SN30_33S_500000_6200000"])
+@pytest.fixture(scope="module")
+def item():
+    return json.loads((FOLDER / f"{NAME}_metadata.json").read_text())
+
+
+@pytest.mark.parametrize("name", [NAME, "20221120_101010_SN30_33S_500000_6200000"])
 def test_resolves(name):
     assert resolve(name) is SatellogicL1
 
 
-def test_opens_the_tile_folder(product):
+def test_opens_the_tile_folder(product, item):
     assert isinstance(product, SatellogicL1)
-    assert product.shape == (4, fx.SIZE, fx.SIZE)
+    assert product.shape == (4, 384, 384)
     assert product.dtype == numpy.uint16
     assert list(product.raw.band.values) == ["red", "green", "blue", "nir"]
     assert product.timestamp == datetime.datetime(2022, 7, 1, 19, 11, 18, 753643)
-    assert product.transformer.crs.to_epsg() == fx.EPSG
+    assert product.transformer.crs.to_epsg() == 32611
+    assert product.footprint["geometry"] == item["geometry"]
     attrs = product.metadata.attrs
     assert (attrs["platform"], attrs["gsd"], attrs["product_name"]) == ("newsat27", 1.0, "L1")
-    assert (attrs["off_nadir"], attrs["altitude_km"], attrs["license"]) == (19.0, 495.975, "CC-BY-4.0")
+    assert attrs["off_nadir"] == pytest.approx(19.003, abs=1e-3)
+    assert attrs["license"] == "CC-BY-4.0"
 
 
-def test_raw_is_toa_and_visual_is_satellogics_rgb(product):
-    raw, v = product.raw.values, product.visual.values
-    assert raw[:, fx.SHIP[0], fx.SHIP[1]].tolist() == [fx.SHIP_DN] * 4
-    assert raw[:, 300, 100].tolist() == [fx.SEA_DN] * 4
+def test_grid_corner_is_the_tile_ids(product):
+    # the id's easting / northing is the grid's top-left corner
+    assert product.transformer.transform.c == 302_226 and product.transformer.transform.f == 4_501_997
+
+
+def test_raw_is_toa_and_visual_shares_its_grid(product):
+    raw, visual = product.raw.values, product.visual.values
     assert list(product.visual.band.values) == ["red", "green", "blue"]
-    assert tuple(v[:, fx.SHIP[0], fx.SHIP[1]]) == fx.BRIGHT
-    assert (v[:, 0, -1] == 0).all() and (raw[:, 0, -1] == 0).all()
+    black = (visual == 0).all(axis=0)
+    assert black[0, 0] and not black[-1, -1]  # the tile sits rotated in its grid
+    numpy.testing.assert_array_equal((raw == 0).all(axis=0), black)
+    on = ~black
+    assert numpy.corrcoef(raw[0][on].astype(float), visual[0][on].astype(float))[0, 1] > 0.8
 
 
 def test_overviews_and_thumbnails(product, tmp_path):
     assert product.visual_overviews == [1, 2]
     assert product.thumbnail().size == THUMBNAIL_SIZE
-    with satimg.open(str(fx.build(tmp_path, thumbnail=True))) as p:
-        assert set(p.thumbnail().getdata()) == {(77, 77, 77)}
+    folder = tmp_path / NAME
+    shutil.copytree(FOLDER, folder, ignore=lambda d, files: [f for f in files if f.endswith(".png")])
+    with satimg.open(str(folder)) as p:
+        assert p.thumbnail().size == THUMBNAIL_SIZE  # rendered
 
 
-def test_opens_a_zip(folder, tmp_path):
+def test_opens_a_zip(product, tmp_path):
     archive = tmp_path / "tile.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
-        for f in folder.iterdir():
-            z.write(f, f"{fx.NAME}/{f.name}")
+        for f in FOLDER.iterdir():
+            z.write(f, f"{NAME}/{f.name}")
     with satimg.open(str(archive)) as p:
         assert isinstance(p, SatellogicL1)
-        assert p.raw.values[0, fx.SHIP[0], fx.SHIP[1]] == fx.SHIP_DN
+        numpy.testing.assert_array_equal(p.raw.values, product.raw.values)
 
 
-def test_footprint_from_name_holds_the_tile():
-    tile = shapely.geometry.shape(fx.ITEM["geometry"])
-    exact = footprint_from_name(f"{fx.NAME}_metadata.json", margin=0)
+def test_footprint_from_name_holds_the_tile(item):
+    tile = shapely.geometry.shape(item["geometry"])
+    exact = footprint_from_name(f"{NAME}_metadata.json", margin=0)
     assert exact.symmetric_difference(tile).area / tile.area < 0.05
-    assert footprint_from_name(fx.NAME).contains(tile)  # grown by a tile: room to spare
+    assert footprint_from_name(NAME).contains(tile)  # grown by a tile: room to spare
     assert footprint_from_name("catalog.json") is None
 
 
 # -- connector ------------------------------------------------------------------
 def test_search_skips_tiles_far_from_the_area_unfetched():
     connector = SatellogicL1Connector()
-    near = f"https://x/{fx.NAME}_metadata.json"
+    near = f"https://x/{NAME}_metadata.json"
     far = "https://x/20220701_191118_SN27_11N_402226_4501997_metadata.json"  # 100 km east
     point = shapely.geometry.Point(-119.3367, 40.6435)
     assert connector._may_meet(near, point)
     assert not connector._may_meet(far, point)
 
 
-def test_download_takes_toa_visual_quick_look_and_item(tmp_path, monkeypatch):
+def test_download_takes_toa_visual_quick_look_and_item(tmp_path, monkeypatch, item):
     fetched = {}
 
     def stream_to_zip(session, members, save_path):
@@ -95,7 +112,7 @@ def test_download_takes_toa_visual_quick_look_and_item(tmp_path, monkeypatch):
         return save_path
 
     monkeypatch.setattr("satimg.products.satellogic.l1.satellogic_l1_connector.stream_to_zip", stream_to_zip)
-    SatellogicL1Connector().download(fx.ITEM, str(tmp_path / "s.zip"))
-    names = {f"{fx.NAME}/{fx.NAME}_{s}" for s in ("metadata.json", "TOA.tif", "VISUAL.tif", "thumbnail.png")}
+    SatellogicL1Connector().download(item, str(tmp_path / "s.zip"))
+    names = {f"{NAME}/{NAME}_{s}" for s in ("metadata.json", "TOA.tif", "VISUAL.tif", "thumbnail.png")}
     assert set(fetched) == names
-    assert json.loads(fetched[f"{fx.NAME}/{fx.NAME}_metadata.json"]) == fx.ITEM
+    assert json.loads(fetched[f"{NAME}/{NAME}_metadata.json"]) == item

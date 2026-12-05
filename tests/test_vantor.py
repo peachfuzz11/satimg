@@ -1,5 +1,10 @@
+"""VantorVisual against a real Legion strip cut down by
+``tests/minify_optical.py`` (Nepal floods, 2026-09-07; 512 x 512 across the
+strip's edge, cloud inside, black outside)."""
+
 import datetime
 import json
+import shutil
 import zipfile
 
 import numpy
@@ -10,98 +15,100 @@ from satimg.products.vantor.visual.vantor_visual import VantorVisual
 from satimg.products.vantor.visual.vantor_visual_connector import VantorVisualConnector
 from satimg.readers.thumbnail import THUMBNAIL_SIZE
 from satimg.registry import resolve
-from tests import vantor_fixture as fx
+from tests.conftest import PRODUCT_PATHS
+
+FOLDER = PRODUCT_PATHS["vantor"]
+NAME = FOLDER.name
 
 
 @pytest.fixture(scope="module")
-def folder(tmp_path_factory):
-    return fx.build(tmp_path_factory.mktemp("vantor"))
-
-
-@pytest.fixture(scope="module")
-def product(folder):
-    with satimg.open(str(folder)) as p:
+def product():
+    with satimg.open(str(FOLDER)) as p:
         yield p
 
 
-@pytest.mark.parametrize("name", [fx.NAME, f"{fx.NAME}.tif", "B110001101732410", "B1600011028DCE10"])
+@pytest.fixture(scope="module")
+def item():
+    return json.loads((FOLDER / f"{NAME}.json").read_text())
+
+
+def _copy(tmp_path, drop=()):
+    folder = tmp_path / NAME
+    shutil.copytree(FOLDER, folder, ignore=lambda d, files: [f for f in files if f.endswith(tuple(drop))])
+    return folder
+
+
+@pytest.mark.parametrize("name", [NAME, f"{NAME}.tif", "B040001101034010", "B1600011028DCE10"])
 def test_resolves(name):
     assert resolve(name) is VantorVisual
 
 
-def test_opens_the_product_folder(product):
+def test_opens_the_product_folder(product, item):
     assert isinstance(product, VantorVisual)
-    assert product.shape == (3, fx.HEIGHT, fx.WIDTH)
+    assert product.shape == (3, 512, 512)
     assert product.dtype == numpy.uint8
     assert list(product.raw.band.values) == ["red", "green", "blue"]
-    assert product.timestamp == datetime.datetime(2026, 10, 28, 4, 41, 54, 901073)
+    assert product.timestamp == datetime.datetime(2026, 9, 7, 5, 7, 53, 249593)
     assert product.transformer.crs.to_epsg() == 4326
-    assert product.footprint["geometry"] == fx.ITEM["geometry"]
+    assert product.footprint["geometry"] == item["geometry"]
 
 
 def test_attrs_are_the_items_scene_values(product):
     attrs = product.metadata.attrs
-    assert attrs["platform"] == "WV03"
-    assert attrs["gsd"] == attrs["pan_gsd"] == 0.31
-    assert (attrs["off_nadir"], attrs["sun_elevation"], attrs["cloud_cover"]) == (5.89, 43.64, 0)
-    assert (attrs["event"], attrs["phase"]) == (fx.EVENT, "post")
+    assert attrs["platform"] == "LG02"  # Vantor's vehicle_name
+    assert attrs["gsd"] == attrs["pan_gsd"] == 0.54
+    assert (attrs["off_nadir"], attrs["sun_elevation"], attrs["cloud_cover"]) == (39.36, 62.54, 93)
+    assert (attrs["event"], attrs["phase"]) == ("Nepal-Flooding-Aug-2026", "post")
     assert attrs["license"] == "CC-BY-NC-4.0"
     assert not product.metadata.fields
 
 
 def test_raw_and_visual_are_the_same_pixels(product):
     raw, visual = product.raw.values, product.visual.values
-    assert visual.dtype == numpy.uint8
     assert list(product.visual.band.values) == ["red", "green", "blue"]
     numpy.testing.assert_array_equal(raw, visual)
-    assert tuple(visual[:, fx.SHIP[0], fx.SHIP[1]]) == fx.BRIGHT
-    assert tuple(visual[:, 200, 150]) == fx.GROUND
-    assert (visual[:, 0, 0] == 0).all()
+    black = (visual == 0).all(axis=0)
+    assert black[0, 0] and not black[-1, -1]  # off the strip / on it
+    assert 0.4 < black.mean() < 0.7
 
 
-def test_transformer_is_the_lat_lon_grid(product):
-    lat, lon = product.transformer.rowcol_to_latlon((0, 0))[0]
-    assert (lat, lon) == pytest.approx((fx.LAT0, fx.LON0))
+def test_transformer_is_the_items_grid(product, item):
+    lon, lat = item["geometry"]["coordinates"][0][0]
+    assert tuple(product.transformer.rowcol_to_latlon((0, 0))[0]) == pytest.approx((lat, lon), abs=1e-9)
 
 
-def test_overviews_and_rendered_thumbnail(product):
-    assert product.visual_overviews == [1, 2, 4]
-    assert product.visual_overview(2).shape == (3, fx.HEIGHT // 2, fx.WIDTH // 2)
-    assert product.thumbnail().size == THUMBNAIL_SIZE
+def test_overviews_and_thumbnails(product, tmp_path):
+    assert product.visual_overviews == [1, 2, 4, 8, 16, 32]
+    assert product.visual_overview(2).shape == (3, 256, 256)
+    assert product.thumbnail().size == THUMBNAIL_SIZE  # the shipped .jpg
+    with satimg.open(str(_copy(tmp_path, drop=[".jpg"]))) as p:
+        assert p.thumbnail().size == THUMBNAIL_SIZE  # rendered
 
 
-def test_shipped_thumbnail_wins(tmp_path):
-    with satimg.open(str(fx.build(tmp_path, thumbnail=True))) as p:
-        assert set(p.thumbnail().getdata()) == {(77, 77, 77)}
-
-
-def test_opens_a_bare_tif_and_a_zip(folder, tmp_path):
-    with satimg.open(str(folder / f"{fx.NAME}.tif")) as p:
-        assert p.shape == (3, fx.HEIGHT, fx.WIDTH)
+def test_opens_a_bare_tif_and_a_zip(product, tmp_path):
+    with satimg.open(str(FOLDER / f"{NAME}.tif")) as p:
+        assert p.shape == product.shape
     archive = tmp_path / "strip.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
-        for f in folder.iterdir():
-            z.write(f, f"{fx.NAME}/{f.name}")
+        for f in FOLDER.iterdir():
+            z.write(f, f"{NAME}/{f.name}")
     with satimg.open(str(archive)) as p:
         assert isinstance(p, VantorVisual)
-        assert tuple(p.visual.values[:, fx.SHIP[0], fx.SHIP[1]]) == fx.BRIGHT
+        numpy.testing.assert_array_equal(p.visual.values, product.visual.values)
 
 
-def test_needs_the_item(folder, tmp_path):
-    bare = tmp_path / fx.NAME
-    bare.mkdir()
-    (bare / f"{fx.NAME}.tif").write_bytes((folder / f"{fx.NAME}.tif").read_bytes())
+def test_needs_the_item(tmp_path):
     with pytest.raises(FileNotFoundError, match="STAC item"):
-        satimg.open(str(bare))
+        satimg.open(str(_copy(tmp_path, drop=[".json"])))
 
 
 # -- connector ------------------------------------------------------------------
 def test_never_skips_an_event_by_its_date():
     # the event's name is the disaster's month; it holds images from years before
-    assert VantorVisualConnector()._period({"href": f"./{fx.EVENT}/collection.json"}) is None
+    assert VantorVisualConnector()._period({"href": "./Nepal-Flooding-Aug-2026/collection.json"}) is None
 
 
-def test_download_takes_image_quick_look_and_item(tmp_path, monkeypatch):
+def test_download_takes_image_quick_look_and_item(tmp_path, monkeypatch, item):
     fetched = {}
 
     def stream_to_zip(session, members, save_path):
@@ -109,7 +116,7 @@ def test_download_takes_image_quick_look_and_item(tmp_path, monkeypatch):
         return save_path
 
     monkeypatch.setattr("satimg.products.vantor.visual.vantor_visual_connector.stream_to_zip", stream_to_zip)
-    VantorVisualConnector().download(fx.ITEM, str(tmp_path / "v.zip"))
-    assert set(fetched) == {f"{fx.NAME}/{fx.NAME}.json", f"{fx.NAME}/{fx.NAME}.tif", f"{fx.NAME}/{fx.NAME}.jpg"}
-    assert json.loads(fetched[f"{fx.NAME}/{fx.NAME}.json"]) == fx.ITEM
-    assert fetched[f"{fx.NAME}/{fx.NAME}.tif"] == fx.ITEM["assets"]["visual"]["href"]
+    VantorVisualConnector().download(item, str(tmp_path / "v.zip"))
+    assert set(fetched) == {f"{NAME}/{NAME}.json", f"{NAME}/{NAME}.tif", f"{NAME}/{NAME}.jpg"}
+    assert json.loads(fetched[f"{NAME}/{NAME}.json"]) == item
+    assert fetched[f"{NAME}/{NAME}.tif"] == item["assets"]["visual"]["href"]

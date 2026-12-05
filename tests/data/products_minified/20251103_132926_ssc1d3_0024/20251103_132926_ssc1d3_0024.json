@@ -1,0 +1,434 @@
+{
+ "type": "Feature",
+ "stac_version": "1.1.0",
+ "stac_extensions": [
+  "https://stac-extensions.github.io/eo/v2.0.0/schema.json",
+  "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+  "https://stac-extensions.github.io/raster/v2.0.0/schema.json",
+  "https://stac-extensions.github.io/view/v1.0.0/schema.json"
+ ],
+ "id": "20251103_132926_ssc1d3_0024",
+ "bbox": [
+  -78.17352170993172,
+  18.228370012202273,
+  -78.17106592552068,
+  18.2307167246718
+ ],
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     -78.17348435764237,
+     18.2307167246718
+    ],
+    [
+     -78.17106592552068,
+     18.230681013719767
+    ],
+    [
+     -78.17110330966563,
+     18.228370012202273
+    ],
+    [
+     -78.17352170993172,
+     18.228405718318335
+    ],
+    [
+     -78.17348435764237,
+     18.2307167246718
+    ]
+   ]
+  ]
+ },
+ "properties": {
+  "updated": "2025-11-04T07:00:53Z",
+  "created": "2025-11-03T16:30:25Z",
+  "gsd": 0.79,
+  "constellation": "skysat",
+  "platform": "SSC1",
+  "eo:cloud_cover": 0,
+  "view:off_nadir": 23.6,
+  "view:azimuth": 74.6,
+  "view:sun_azimuth": 120,
+  "view:sun_elevation": 29.1,
+  "pl:ground_control": true,
+  "pl:item_type": "SkySatScene",
+  "pl:pixel_resolution": 0.5,
+  "pl:publishing_stage": "finalized",
+  "pl:quality_category": "standard",
+  "pl:strip_id": "s3_20251103T132926Z",
+  "published": "2025-11-03T16:30:25Z",
+  "datetime": "2025-11-03T13:29:26.342000Z"
+ },
+ "collection": "post-event-savanna-la-mar",
+ "assets": {
+  "visual": {
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "pl:asset_type": "ortho_visual",
+   "pl:bundle_type": "visual",
+   "proj:bbox": [
+    798929.0,
+    2017763.5,
+    799185.0,
+    2018019.5
+   ],
+   "proj:shape": [
+    512,
+    512
+   ],
+   "proj:transform": [
+    0.5,
+    0.0,
+    798929.0,
+    0.0,
+    -0.5,
+    2018019.5,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "roles": [
+    "data",
+    "visual"
+   ],
+   "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/post-event/savanna-la-mar/items/20251103_132926_ssc1d3_0024/20251103_132926_ssc1d3_0024_visual.tif",
+   "title": "Visual (true-colour RGB) ortho COG",
+   "bands": [
+    {
+     "name": "Red",
+     "eo:common_name": "red",
+     "eo:center_wavelength": 0.65,
+     "eo:full_width_half_max": 0.09,
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 255.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "Green",
+     "eo:common_name": "green",
+     "eo:center_wavelength": 0.555,
+     "eo:full_width_half_max": 0.08,
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 255.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "Blue",
+     "eo:common_name": "blue",
+     "eo:center_wavelength": 0.483,
+     "eo:full_width_half_max": 0.065,
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 255.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "Alpha",
+     "description": "Pixel opacity (0: fully transparent; 255: fully opaque)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 255.0
+     },
+     "raster:spatial_resolution": 0.5
+    }
+   ],
+   "proj:code": "EPSG:32617",
+   "file:size": 23154906,
+   "file:checksum": "1220659cd09016b36ccf44f687a65965773a0cb1748e73f1fcf7551324261fbe3f19"
+  },
+  "pansharpened": {
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "pl:asset_type": "ortho_pansharpened",
+   "pl:bundle_type": "pansharpened",
+   "proj:bbox": [
+    798929.0,
+    2017763.5,
+    799185.0,
+    2018019.5
+   ],
+   "proj:shape": [
+    512,
+    512
+   ],
+   "proj:transform": [
+    0.5,
+    0.0,
+    798929.0,
+    0.0,
+    -0.5,
+    2018019.5,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "roles": [
+    "data"
+   ],
+   "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/post-event/savanna-la-mar/items/20251103_132926_ssc1d3_0024/20251103_132926_ssc1d3_0024_pansharpened.tif",
+   "title": "Pansharpened 4-band (BGRN) ortho COG",
+   "bands": [
+    {
+     "name": "Blue",
+     "eo:common_name": "blue",
+     "eo:center_wavelength": 0.483,
+     "eo:full_width_half_max": 0.065,
+     "data_type": "uint16",
+     "nodata": 0.0,
+     "statistics": {
+      "minimum": 160.0,
+      "maximum": 986.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "Green",
+     "eo:common_name": "green",
+     "eo:center_wavelength": 0.555,
+     "eo:full_width_half_max": 0.08,
+     "data_type": "uint16",
+     "nodata": 0.0,
+     "statistics": {
+      "minimum": 124.0,
+      "maximum": 1114.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "Red",
+     "eo:common_name": "red",
+     "eo:center_wavelength": 0.65,
+     "eo:full_width_half_max": 0.09,
+     "data_type": "uint16",
+     "nodata": 0.0,
+     "statistics": {
+      "minimum": 89.0,
+      "maximum": 1189.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "Near-Infrared",
+     "eo:common_name": "nir",
+     "eo:center_wavelength": 0.82,
+     "eo:full_width_half_max": 0.16,
+     "data_type": "uint16",
+     "nodata": 0.0,
+     "statistics": {
+      "minimum": 49.0,
+      "maximum": 904.0
+     },
+     "raster:spatial_resolution": 0.5
+    }
+   ],
+   "proj:code": "EPSG:32617",
+   "file:size": 39580971,
+   "file:checksum": "1220f5e62684deec708fb1a18fd7cb2b871b163ca13fbe5ad90ff7291b2ca5f863c6"
+  },
+  "udm": {
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "pl:asset_type": "ortho_pansharpened_udm",
+   "pl:bundle_type": "pansharpened",
+   "proj:bbox": [
+    798929.0,
+    2017763.5,
+    799185.0,
+    2018019.5
+   ],
+   "proj:shape": [
+    512,
+    512
+   ],
+   "proj:transform": [
+    0.5,
+    0.0,
+    798929.0,
+    0.0,
+    -0.5,
+    2018019.5,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "roles": [
+    "data",
+    "snow-ice",
+    "cloud",
+    "cloud-shadow"
+   ],
+   "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/post-event/savanna-la-mar/items/20251103_132926_ssc1d3_0024/20251103_132926_ssc1d3_0024_udm.tif",
+   "title": "Unusable Data Mask (UDM)",
+   "bands": [
+    {
+     "name": "B1",
+     "description": "Unusable pixels",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 1.0
+     },
+     "raster:spatial_resolution": 0.5
+    }
+   ],
+   "proj:code": "EPSG:32617",
+   "file:size": 176535,
+   "file:checksum": "122084199618a8bee00c825ba6b2ce84d0ab1344460ea6ac4237cc66b461bbb84740"
+  },
+  "udm2": {
+   "type": "image/tiff",
+   "pl:asset_type": "ortho_analytic_udm2",
+   "pl:bundle_type": "analytic_udm2",
+   "proj:bbox": [
+    798929.0,
+    2017763.5,
+    799185.0,
+    2018019.5
+   ],
+   "proj:shape": [
+    512,
+    512
+   ],
+   "proj:transform": [
+    0.5,
+    0.0,
+    798929.0,
+    0.0,
+    -0.5,
+    2018019.5,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "roles": [
+    "data",
+    "snow-ice",
+    "cloud",
+    "cloud-shadow"
+   ],
+   "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/post-event/savanna-la-mar/items/20251103_132926_ssc1d3_0024/20251103_132926_ssc1d3_0024_udm2.tif",
+   "title": "Usable Data Mask (UDM2) \u2014 per-pixel quality",
+   "bands": [
+    {
+     "name": "B1",
+     "description": "Clear map (0: not clear, 1: clear)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 1.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B2",
+     "description": "Snow map (0: no snow or ice, 1: snow or ice)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 0.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B3",
+     "description": "Shadow map (0: no shadow, 1: shadow)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 0.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B4",
+     "description": "Light haze map (0: no light haze, 1: light haze)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 1.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B5",
+     "description": "Heavy haze map (0: no heavy haze, 1: heavy haze)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 0.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B6",
+     "description": "Cloud map (0: no cloud, 1: cloud)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 0.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B7",
+     "description": "Confidence map (percentage value: per-pixel algorithmic confidence in classification)",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 98.0
+     },
+     "raster:spatial_resolution": 0.5
+    },
+    {
+     "name": "B8",
+     "description": "Unusable pixels",
+     "data_type": "uint8",
+     "statistics": {
+      "minimum": 0.0,
+      "maximum": 1.0
+     },
+     "raster:spatial_resolution": 0.5
+    }
+   ],
+   "proj:code": "EPSG:32617",
+   "file:size": 2316934,
+   "file:checksum": "12209ebe0d12a03c43cd2eae59f9292d3e6ef1e77be4f059d6c6c99b426d0983edf0"
+  },
+  "thumbnail": {
+   "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/post-event/savanna-la-mar/items/20251103_132926_ssc1d3_0024/20251103_132926_ssc1d3_0024_thumbnail.png",
+   "type": "image/png",
+   "title": "Thumbnail",
+   "roles": [
+    "thumbnail"
+   ],
+   "file:size": 182217,
+   "file:checksum": "1220d9ab1cf3bef2b52c800f478f0c2fce7c7fd2db64c1c165ab9716687a2fe47cf1"
+  }
+ },
+ "links": [
+  {
+   "rel": "root",
+   "href": "../../../../../catalog.json",
+   "type": "application/json",
+   "title": "Disaster Data Releases from Planet Labs PBC"
+  },
+  {
+   "rel": "parent",
+   "href": "../../collection.json",
+   "type": "application/json"
+  },
+  {
+   "rel": "collection",
+   "href": "../../collection.json",
+   "type": "application/json"
+  }
+ ]
+}
