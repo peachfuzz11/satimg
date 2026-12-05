@@ -1,13 +1,16 @@
 """A connector over a static STAC catalogue: a tree of ``catalog.json`` /
-item files in a bucket, with no search API behind it (Umbra's, Capella's and
-ICEYE's open data).
+item files in a bucket, with no search API behind it.
 
 ``search`` walks the tree from :attr:`StaticSTACConnector.CATALOG` down,
 level by level, fetching each level's catalogues in parallel. A child
 catalogue whose title or directory names a date period -- ``2025``,
 ``2025-08``, ``2025-08-13``, as both buckets lay theirs out -- is skipped
 when that period falls outside the search's time range, so a narrow date
-range reads only a handful of catalogues. Every item left is fetched and
+range reads only a handful of catalogues (a catalogue whose branches are
+named for something else turns this off, see
+:meth:`StaticSTACConnector._period`). An item whose URL alone shows it lies
+outside the search area is dropped unfetched (see
+:meth:`StaticSTACConnector._footprint`); every item left is fetched and
 filtered on its ``datetime`` and geometry here. Without a time range the
 whole catalogue is read: a few thousand small files, some seconds.
 
@@ -26,7 +29,7 @@ import requests
 import shapely.geometry
 
 from satimg.connectors.connector import Connector
-from satimg.connectors.static_stac_utils import link_period, overlaps, parse_datetime, utc
+from satimg.connectors.static_stac_utils import absolute_assets, link_period, overlaps, parse_datetime, utc
 from satimg.geojson import geometry_of
 
 logger = logging.getLogger(__name__)
@@ -38,7 +41,8 @@ WORKERS = 16
 class StaticSTACConnector(Connector, abc.ABC):
     """A :class:`Connector` over a static STAC catalogue rooted at
     :attr:`CATALOG`. A subclass sets :attr:`CATALOG`, may narrow the items
-    with :meth:`_wanted`, and implements ``download``."""
+    with :meth:`_wanted` / :meth:`_footprint` or turn off date pruning with
+    :meth:`_period`, and implements ``download``."""
 
     #: URL of the root ``catalog.json``
     CATALOG: str
@@ -56,6 +60,20 @@ class StaticSTACConnector(Connector, abc.ABC):
         picks its own by file name here, before any item is fetched."""
         return True
 
+    def _period(self, link: dict) -> tuple[datetime.datetime, datetime.datetime] | None:
+        """``[start, end)`` of the dates every item under the child ``link``
+        lies in, to skip it when the search's time range misses that -- by
+        default the period its title or directory names
+        (:func:`~satimg.connectors.static_stac_utils.link_period`). ``None``
+        means unknown: never skipped."""
+        return link_period(link)
+
+    def _footprint(self, href: str):
+        """A shapely geometry (lon/lat) the item at ``href`` lies within, if
+        its URL alone tells -- so a search skips items outside its area
+        without fetching them; ``None``, fetch and check, by default."""
+        return None
+
     def _fetch_all(self, session: requests.Session, urls: list[str]) -> list[dict]:
         def fetch(url: str) -> dict:
             response = session.get(url, timeout=60)
@@ -65,22 +83,29 @@ class StaticSTACConnector(Connector, abc.ABC):
         with ThreadPoolExecutor(WORKERS) as pool:
             return list(pool.map(fetch, urls))
 
-    def _item_hrefs(self, session, start, stop) -> list[str]:
+    def _item_hrefs(self, session, start, stop, area=None) -> list[str]:
         """Every wanted item URL under :attr:`CATALOG` whose date catalogues
-        overlap ``[start, stop]``."""
+        overlap ``[start, stop]`` and, where its URL tells, whose footprint
+        meets ``area`` (a shapely geometry, or ``None`` for anywhere)."""
         items, level = [], [self.CATALOG]
         while level:
             children = []
             for url, doc in zip(level, self._fetch_all(session, level)):
                 for link in doc.get("links", []):
                     href = urljoin(url, link["href"])
-                    if link["rel"] == "item" and self._wanted(href):
+                    if link["rel"] == "item" and self._wanted(href) and self._may_meet(href, area):
                         items.append(href)
-                    elif link["rel"] == "child" and overlaps(link_period(link), start, stop):
+                    elif link["rel"] == "child" and overlaps(self._period(link), start, stop):
                         children.append(href)
             logger.debug("static STAC: %d catalogue(s) read, %d item(s) so far", len(level), len(items))
             level = children
         return items
+
+    def _may_meet(self, href: str, area) -> bool:
+        if area is None:
+            return True
+        footprint = self._footprint(href)
+        return footprint is None or area.intersects(footprint)
 
     def search(
         self,
@@ -93,13 +118,15 @@ class StaticSTACConnector(Connector, abc.ABC):
     ) -> list[dict]:
         """STAC items (dicts) whose ``datetime`` lies in ``[start_datetime,
         stop_datetime]`` (naive datetimes are UTC) and whose geometry
-        intersects ``geojson``, oldest first."""
+        intersects ``geojson``, oldest first -- their asset hrefs made
+        absolute (a catalogue may give them relative to the item's file)."""
         start, stop = utc(start_datetime), utc(stop_datetime)
         session = self._get_session()
-        hrefs = self._item_hrefs(session, start, stop)
         area = shapely.geometry.shape(geometry_of(geojson)) if geojson is not None else None
+        hrefs = self._item_hrefs(session, start, stop, area)
         items = []
-        for item in self._fetch_all(session, hrefs):
+        for href, item in zip(hrefs, self._fetch_all(session, hrefs)):
+            absolute_assets(item, href)
             t = parse_datetime(item["properties"]["datetime"])
             if (start and t < start) or (stop and t > stop):
                 continue
@@ -111,3 +138,4 @@ class StaticSTACConnector(Connector, abc.ABC):
         items.sort(key=lambda i: i["properties"]["datetime"])
         logger.debug("static STAC search: %d of %d item(s) match", len(items), len(hrefs))
         return items
+

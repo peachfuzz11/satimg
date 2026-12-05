@@ -8,6 +8,8 @@ import rasterio
 import rioxarray
 import xarray
 
+from satimg.tiling import as_band_yx, label_bands
+
 
 def keep_open(view: xarray.DataArray, source: xarray.DataArray) -> xarray.DataArray:
     """Carry ``source``'s ``_close`` onto ``view`` and return it.
@@ -98,6 +100,18 @@ def merge_bands(
         merged = merged.chunk({"band": -1, "x": tw, "y": th})
     merged.set_close(lambda: [band.close() for band in opened])
     return merged
+
+
+def open_rgb(path: str, tile: int | tuple[int, int] = CHUNK_PX, overview: int = 1) -> xarray.DataArray:
+    """The first three bands of ``path`` -- a true-colour ``uint8`` image,
+    any alpha band after them left out -- as a lazy ``(band, y, x)`` array
+    labelled ``red`` / ``green`` / ``blue``, dask-chunked to ``tile``, read at
+    ``overview`` (see :func:`open_band`)."""
+    src = open_band(path, overview)
+    tw, th = (tile, tile) if isinstance(tile, int) else tile
+    # chunk before astype: a plain DataArray's astype computes eagerly
+    rgb = as_band_yx(src.isel(band=slice(0, 3)).chunk({"x": tw, "y": th}).astype("uint8"))
+    return keep_open(label_bands(rgb, ("red", "green", "blue")), src)
 
 
 def raster_grid(path: str) -> tuple:

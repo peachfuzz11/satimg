@@ -1,3 +1,5 @@
+import zipfile
+
 import pytest
 
 from satimg.connectors._credentials import CredentialsError
@@ -6,6 +8,7 @@ from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CCo
 from satimg.connectors.connector_factory import get_connector
 from satimg.connectors._credentials import Credentials
 from satimg.connectors.connector import Connector
+from satimg.connectors.connector_utils import stream_to_zip
 
 
 class TestCredentials:
@@ -292,3 +295,9 @@ class TestASF:
         with pytest.raises(RuntimeError):
             connector.download(item, str(tmp_path / "y.zip"))
         assert sorted(p.name for p in tmp_path.iterdir()) == ["x.zip"]
+
+
+def test_stream_to_zip_writes_bytes_members(tmp_path):
+    path = stream_to_zip(None, {"a/a.json": b'{"id": "a"}'}, str(tmp_path / "a.zip"))
+    with zipfile.ZipFile(path) as z:
+        assert z.read("a/a.json") == b'{"id": "a"}'

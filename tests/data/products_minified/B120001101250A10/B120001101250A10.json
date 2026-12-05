@@ -1,0 +1,111 @@
+{
+ "id": "B120001101250A10",
+ "bbox": [
+  85.50964314916085,
+  28.314717326298076,
+  85.5123006956028,
+  28.3170708642465
+ ],
+ "type": "Feature",
+ "links": [
+  {
+   "rel": "collection",
+   "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/collection.json"
+  },
+  {
+   "rel": "self",
+   "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/B120001101250A10.json"
+  },
+  {
+   "rel": "root",
+   "href": "https://vantor-opendata.s3.amazonaws.com/events/catalog.json"
+  }
+ ],
+ "assets": {
+  "visual": {
+   "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/B120001101250A10.tif",
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "title": "Visual COG",
+   "roles": [
+    "visual"
+   ]
+  },
+  "thumbnail": {
+   "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/B120001101250A10.jpg",
+   "type": "image/jpeg",
+   "title": "Thumbnail",
+   "roles": [
+    "thumbnail"
+   ]
+  }
+ },
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     85.50964314916085,
+     28.3170708642465
+    ],
+    [
+     85.5123006956028,
+     28.3170708642465
+    ],
+    [
+     85.5123006956028,
+     28.314717326298076
+    ],
+    [
+     85.50964314916085,
+     28.314717326298076
+    ],
+    [
+     85.50964314916085,
+     28.3170708642465
+    ]
+   ]
+  ]
+ },
+ "collection": "Nepal-Flooding-Aug-2026",
+ "properties": {
+  "title": "[POST] Vantor LG02 Image B120001101250A10",
+  "pan_gsd": 0.54,
+  "datetime": "2026-09-07T05:07:53.249593Z",
+  "eo:bands": [
+   {
+    "name": "b1",
+    "description": "Red",
+    "common_name": "red"
+   },
+   {
+    "name": "b2",
+    "description": "Green",
+    "common_name": "green"
+   },
+   {
+    "name": "b3",
+    "description": "Blue",
+    "common_name": "blue"
+   }
+  ],
+  "vehicle_name": "LG02",
+  "view:azimuth": 42.52,
+  "constellation": "maxar",
+  "eo:cloud_cover": 93,
+  "scan_direction": "Reverse",
+  "view:off_nadir": 39.36,
+  "view:sun_azimuth": 140.69,
+  "multispectral_gsd": 2.15,
+  "ingestion_datetime": "2026-09-07T06:12:41.054679922Z",
+  "view:sun_elevation": 62.54,
+  "phase": "post",
+  "published": "2026-09-07T07:06:29.855694"
+ },
+ "stac_version": "1.0.0",
+ "stac_extensions": [
+  "https://stac-extensions.github.io/eo/v1.0.0/schema.json",
+  "https://stac-extensions.github.io/view/v1.0.0/schema.json",
+  "https://stac-extensions.github.io/timestamps/v1.1.0/schema.json"
+ ],
+ "license": "CC-BY-NC-4.0"
+}

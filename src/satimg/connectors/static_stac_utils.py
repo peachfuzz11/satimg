@@ -1,11 +1,13 @@
 """Helpers for :class:`~satimg.connectors.static_stac_connector.StaticSTACConnector`:
-STAC datetimes, and the date period a child catalogue names."""
+STAC datetimes, the date period a child catalogue names, and absolute asset
+links."""
 
 from __future__ import annotations
 
 import datetime
 import posixpath
 import re
+from urllib.parse import urljoin
 
 #: a trailing ``YYYY``, ``YYYY-MM`` or ``YYYY-MM-DD``
 _PERIOD = re.compile(r"(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
@@ -48,3 +50,11 @@ def overlaps(period, start, stop) -> bool:
     if period is None:
         return True
     return (start is None or period[1] > start) and (stop is None or period[0] <= stop)
+
+
+def absolute_assets(item: dict, url: str) -> None:
+    """Resolve ``item``'s relative asset hrefs, in place, against ``url``,
+    the item's own; an empty href stays empty."""
+    for asset in item.get("assets", {}).values():
+        if asset.get("href"):
+            asset["href"] = urljoin(url, asset["href"])

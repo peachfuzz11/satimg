@@ -14,6 +14,10 @@ PRODUCT_PATHS = {
     "sentinel2_l1c": _PRODUCTS
     / "S2A_MSIL1C_20220114T103401_N0301_R108_T33UUB_20220114T123457.SAFE",
     "landsat": _PRODUCTS / "LC09_L1TP_194022_20251013_20251013_02_T1",
+    # cut down by tests/minify_optical.py
+    "vantor": _PRODUCTS / "B120001101250A10",
+    "planet": _PRODUCTS / "20251103_132926_ssc1d3_0024",
+    "satellogic": _PRODUCTS / "20220701_191118_SN27_11N_302226_4501997",
 }
 
 
