@@ -54,7 +54,7 @@ def overlaps(period, start, stop) -> bool:
 
 def absolute_assets(item: dict, url: str) -> None:
     """Resolve ``item``'s relative asset hrefs, in place, against ``url``,
-    the item's own; an empty href (Umbra's) stays empty."""
+    the item's own; an empty href stays empty."""
     for asset in item.get("assets", {}).values():
         if asset.get("href"):
             asset["href"] = urljoin(url, asset["href"])

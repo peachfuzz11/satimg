@@ -1,6 +1,5 @@
 """A connector over a static STAC catalogue: a tree of ``catalog.json`` /
-item files in a bucket, with no search API behind it (Umbra's, Capella's,
-ICEYE's, Vantor's, Planet's and Satellogic's open data).
+item files in a bucket, with no search API behind it.
 
 ``search`` walks the tree from :attr:`StaticSTACConnector.CATALOG` down,
 level by level, fetching each level's catalogues in parallel. A child
@@ -65,17 +64,14 @@ class StaticSTACConnector(Connector, abc.ABC):
         """``[start, end)`` of the dates every item under the child ``link``
         lies in, to skip it when the search's time range misses that -- by
         default the period its title or directory names
-        (:func:`~satimg.connectors.static_stac_utils.link_period`). A
-        catalogue whose branches are named for something else -- a disaster,
-        holding images from months before it -- returns ``None``: never
-        skipped."""
+        (:func:`~satimg.connectors.static_stac_utils.link_period`). ``None``
+        means unknown: never skipped."""
         return link_period(link)
 
     def _footprint(self, href: str):
         """A shapely geometry (lon/lat) the item at ``href`` lies within, if
         its URL alone tells -- so a search skips items outside its area
-        without fetching them (Satellogic's catalogue lists tens of thousands
-        a day); ``None``, fetch and check, by default."""
+        without fetching them; ``None``, fetch and check, by default."""
         return None
 
     def _fetch_all(self, session: requests.Session, urls: list[str]) -> list[dict]:

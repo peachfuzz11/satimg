@@ -57,6 +57,9 @@ def read_metadata(source: Source) -> dict:
         "event": item.get("collection"),
         **{name: props.get(key) for name, key in EXTRA_ATTRS.items()},
     }
+    # Vantor's own names for two standard properties
+    attrs["platform"] = attrs["platform"] or props.get("vehicle_name")
+    attrs["gsd"] = attrs["gsd"] or props.get("pan_gsd")
     return {
         "timestamp": stac_item.timestamp(item),
         "footprint": stac_item.footprint(item),

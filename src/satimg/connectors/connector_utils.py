@@ -22,8 +22,8 @@ def stream(session: requests.Session, url: str, out) -> None:
 
 def stream_to_zip(session: requests.Session, members: dict[str, str | bytes], save_path: str) -> str:
     """Stream each ``{archive name: url}`` of ``members`` into a zip at
-    ``save_path`` -- or write it, if given its ``bytes`` (a STAC item the
-    search already fetched) rather than a URL -- members *stored* -- rasters are compressed already, and
+    ``save_path`` -- or write it, if given its ``bytes`` rather than a URL
+    -- members *stored* -- rasters are compressed already, and
     GDAL reads stored members in place at file speed (see
     :class:`~satimg.source.zip_source.ZipSource`). Written as a ``.part``
     file and only renamed into place once whole, so a failed download never

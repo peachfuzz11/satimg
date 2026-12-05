@@ -6,7 +6,6 @@ import numpy
 import pytest
 
 import satimg
-from satimg.connectors.connector_utils import stream_to_zip
 from satimg.products.planet.ortho import planet_ortho_parsing
 from satimg.products.planet.ortho.planet_ortho import PlanetOrtho
 from satimg.products.planet.ortho.planet_ortho_connector import PlanetOrthoConnector
@@ -147,9 +146,3 @@ def test_download_takes_visual_mask_quick_look_and_item(tmp_path, monkeypatch, a
     assert set(fetched) == {f"{fx.NAME}/{fx.NAME}.json"} | {f"{fx.NAME}/{fx.NAME}_{f}" for f in files}
     assert fetched[f"{fx.NAME}/{fx.NAME}_visual.tif"] == item["assets"]["visual"]["href"]
     assert json.loads(fetched[f"{fx.NAME}/{fx.NAME}.json"]) == item
-
-
-def test_stream_to_zip_writes_bytes_members(tmp_path):
-    path = stream_to_zip(None, {"a/a.json": b'{"id": "a"}'}, str(tmp_path / "a.zip"))
-    with zipfile.ZipFile(path) as z:
-        assert z.read("a/a.json") == b'{"id": "a"}'

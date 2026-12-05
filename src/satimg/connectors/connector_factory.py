@@ -3,8 +3,7 @@
 ``search`` is anonymous; ``download`` needs an account -- pass ``username=`` /
 ``password=`` (and ``token=`` for USGS / NASA Earthdata) or set the service's
 environment variables (see :mod:`satimg.connectors._credentials`) -- except
-for the open-data catalogues -- Umbra, Capella, ICEYE, Vantor, Planet and
-Satellogic -- which download anonymously too.
+for the open-data catalogues, which download anonymously too.
 """
 
 from __future__ import annotations
@@ -50,8 +49,8 @@ _CONNECTORS: dict[str, type[Connector]] = {
 def get_connector(collection: str, **credentials) -> Connector:
     """Instantiate the connector for a STAC ``collection`` name.
 
-    Extra keyword arguments (``username``, ``password``, ``token``; Planet's
-    ``analytic``) are passed to the connector's constructor.
+    Extra keyword arguments (``username``, ``password``, ``token``, or a
+    connector's own options) are passed to the connector's constructor.
     """
     try:
         cls = _CONNECTORS[collection]
