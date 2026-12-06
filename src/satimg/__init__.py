@@ -62,6 +62,7 @@ from satimg.products.sentinel3.olci.sentinel3_olci_connector import (
 from satimg.products.umbra.gec.umbra_gec import UmbraGEC
 from satimg.products.umbra.gec.umbra_gec_connector import UmbraGECConnector
 from satimg.products.vantor.visual.vantor_visual import VantorVisual
+from satimg.products.vantor.visual.maxar_visual_connector import MaxarVisualConnector
 from satimg.products.vantor.visual.vantor_visual_connector import VantorVisualConnector
 from satimg.products.viirs.dnb.viirs_dnb import ViirsDNB
 from satimg.products.viirs.dnb.viirs_dnb_connector import ViirsDNBConnector
@@ -123,6 +124,7 @@ __all__ = [
     "Sentinel3OLCIConnector",
     "UmbraGECConnector",
     "VantorVisualConnector",
+    "MaxarVisualConnector",
     "ViirsDNBConnector",
     # prediction
     "Detector",

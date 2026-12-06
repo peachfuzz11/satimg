@@ -41,8 +41,9 @@ WORKERS = 16
 class StaticSTACConnector(Connector, abc.ABC):
     """A :class:`Connector` over a static STAC catalogue rooted at
     :attr:`CATALOG`. A subclass sets :attr:`CATALOG`, may narrow the items
-    with :meth:`_wanted` / :meth:`_footprint` or turn off date pruning with
-    :meth:`_period`, and implements ``download``."""
+    with :meth:`_wanted` / :meth:`_footprint` / :meth:`_item_period`, turn
+    off date pruning with :meth:`_period`, give items its own ids with
+    :meth:`_normalise`, and implements ``download``."""
 
     #: URL of the root ``catalog.json``
     CATALOG: str
@@ -74,6 +75,19 @@ class StaticSTACConnector(Connector, abc.ABC):
         without fetching them; ``None``, fetch and check, by default."""
         return None
 
+    def _item_period(self, href: str) -> tuple[datetime.datetime, datetime.datetime] | None:
+        """``[start, end)`` of the item at ``href``'s datetime, if its URL
+        alone tells -- so a search skips items outside its time range
+        without fetching them; ``None``, fetch and check, by default."""
+        return None
+
+    def _normalise(self, item: dict, href: str) -> dict:
+        """The item as search returns it, once fetched from ``href`` and its
+        asset hrefs made absolute -- as is by default; a catalogue whose ids
+        don't suit a file name (Maxar's hold slashes) gives its own here,
+        before any filter by id."""
+        return item
+
     def _fetch_all(self, session: requests.Session, urls: list[str]) -> list[dict]:
         def fetch(url: str) -> dict:
             response = session.get(url, timeout=60)
@@ -85,15 +99,17 @@ class StaticSTACConnector(Connector, abc.ABC):
 
     def _item_hrefs(self, session, start, stop, area=None) -> list[str]:
         """Every wanted item URL under :attr:`CATALOG` whose date catalogues
-        overlap ``[start, stop]`` and, where its URL tells, whose footprint
-        meets ``area`` (a shapely geometry, or ``None`` for anywhere)."""
+        overlap ``[start, stop]`` and, where its URL tells, whose own date
+        does and whose footprint meets ``area`` (a shapely geometry, or
+        ``None`` for anywhere)."""
         items, level = [], [self.CATALOG]
         while level:
             children = []
             for url, doc in zip(level, self._fetch_all(session, level)):
                 for link in doc.get("links", []):
                     href = urljoin(url, link["href"])
-                    if link["rel"] == "item" and self._wanted(href) and self._may_meet(href, area):
+                    if (link["rel"] == "item" and self._wanted(href) and self._may_meet(href, area)
+                            and overlaps(self._item_period(href), start, stop)):
                         items.append(href)
                     elif link["rel"] == "child" and overlaps(self._period(link), start, stop):
                         children.append(href)
@@ -127,6 +143,7 @@ class StaticSTACConnector(Connector, abc.ABC):
         items = []
         for href, item in zip(hrefs, self._fetch_all(session, hrefs)):
             absolute_assets(item, href)
+            item = self._normalise(item, href)
             t = parse_datetime(item["properties"]["datetime"])
             if (start and t < start) or (stop and t > stop):
                 continue

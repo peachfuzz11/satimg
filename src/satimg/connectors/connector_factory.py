@@ -25,6 +25,7 @@ from satimg.products.sentinel3.olci.sentinel3_olci_connector import (
     Sentinel3OLCIConnector,
 )
 from satimg.products.umbra.gec.umbra_gec_connector import UmbraGECConnector
+from satimg.products.vantor.visual.maxar_visual_connector import MaxarVisualConnector
 from satimg.products.vantor.visual.vantor_visual_connector import VantorVisualConnector
 from satimg.products.viirs.dnb.viirs_dnb_connector import ViirsDNBConnector
 
@@ -41,6 +42,7 @@ _CONNECTORS: dict[str, type[Connector]] = {
     "capella-gec": CapellaGECConnector,
     "iceye-grd": IceyeGRDConnector,
     "vantor-visual": VantorVisualConnector,
+    "maxar-visual": MaxarVisualConnector,
     "planet-ortho": PlanetOrthoConnector,
     "satellogic-l1": SatellogicL1Connector,
 }

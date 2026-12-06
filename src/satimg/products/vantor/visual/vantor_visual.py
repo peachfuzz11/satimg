@@ -16,7 +16,7 @@ from satimg.tiling import as_band_yx, label_bands
 from satimg.transform.affine_transformer import AffineTransformer
 
 
-@register(r"^[0-9A-F]{16}(\.tif)?$")
+@register(r"^[0-9A-F]{16}(-[0-3]{12})?(\.tif)?$")
 class VantorVisual(Product):
     """One Vantor open-data image: a whole WorldView, GeoEye or Legion strip
     (~0.3-0.5 m), from the Open Data Program's before-and-after imagery of a
@@ -25,6 +25,13 @@ class VantorVisual(Product):
     Open the product folder (``B040001101034010/``: ``.tif``, ``.json`` --
     the STAC item -- and the ``.jpg`` quick-look), a zip of it, or the
     ``.tif`` with the ``.json`` beside it.
+
+    It also opens a Maxar open-data tile, the same imagery from before
+    Maxar became Vantor, cut into 5 km squares on a UTM grid
+    (``1050010038C4D100-031331120231/``: ``<collect id>-visual.tif`` and
+    the item, no quick-look), as ``get_connector("maxar-visual")``
+    downloads it. A tile's grid is UTM instead of EPSG:4326, and its
+    ``event`` attr is its acquisition's collection, not a disaster.
 
     The visual image is the only one Vantor publishes, so ``raw`` and
     ``visual`` are the same pixels: three ``uint8`` true-colour bands

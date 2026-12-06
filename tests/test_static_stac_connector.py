@@ -120,6 +120,7 @@ def test_factory_knows_the_open_catalogues():
     assert "by-datetime" in get_connector("capella-gec").CATALOG
     assert get_connector("iceye-grd").CATALOG.endswith("/collections/iceye-sar.json")
     assert get_connector("vantor-visual").CATALOG.startswith("https://vantor-opendata.")
+    assert get_connector("maxar-visual").CATALOG.startswith("https://maxar-opendata.")
     assert get_connector("planet-ortho").CATALOG.endswith("/planet/disasterdata/catalog.json")
     assert get_connector("satellogic-l1").CATALOG.startswith("https://satellogic-earthview.")
     assert get_connector("planet-ortho", analytic=True).analytic
@@ -162,3 +163,30 @@ def test_asset_hrefs_are_made_absolute_but_empty_ones_stay_empty():
     absolute_assets(item, "https://bucket/x/item/item.json")
     assert [a["href"] for a in item["assets"].values()] == [
         "https://bucket/x/item/a.tif", "https://elsewhere/b.tif", ""]
+
+
+class _Dated(_Undated):
+    """Branches never skipped by date, but item URLs that tell the item's
+    day: ``d`` on 2025-03-01, the others in January."""
+
+    def _item_period(self, href):
+        day = datetime.datetime(2025, 3, 1, tzinfo=UTC) if "/d/" in href else datetime.datetime(2025, 1, 2, tzinfo=UTC)
+        return day, day + datetime.timedelta(days=1)
+
+
+def test_items_outside_the_time_range_by_their_url_are_never_fetched():
+    connector = _Dated()
+    items = connector.search(start_datetime=datetime.datetime(2025, 3, 1), stop_datetime=datetime.datetime(2025, 3, 2))
+    assert [i["id"] for i in items] == ["d"]
+    fetched = {u for u in connector.session.urls if not u.endswith("catalog.json")}
+    assert fetched == {"https://bucket/stac/2025/2025-03/d/d.json"}
+
+
+class _Renamed(_Connector):
+    def _normalise(self, item, href):
+        item["id"] = item["id"].upper()
+        return item
+
+
+def test_items_are_normalised_before_the_id_filter():
+    assert [i["id"] for i in _Renamed().search(ids=["A", "D"])] == ["A", "D"]
