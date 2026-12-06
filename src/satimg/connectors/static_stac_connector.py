@@ -41,7 +41,8 @@ WORKERS = 16
 class StaticSTACConnector(Connector, abc.ABC):
     """A :class:`Connector` over a static STAC catalogue rooted at
     :attr:`CATALOG`. A subclass sets :attr:`CATALOG`, may narrow the items
-    with :meth:`_wanted` / :meth:`_footprint` / :meth:`_item_period`, turn
+    with :meth:`_wanted` / :meth:`_footprint` / :meth:`_item_period` /
+    :meth:`_item_id`, turn
     off date pruning with :meth:`_period`, give items its own ids with
     :meth:`_normalise`, and implements ``download``."""
 
@@ -81,6 +82,13 @@ class StaticSTACConnector(Connector, abc.ABC):
         without fetching them; ``None``, fetch and check, by default."""
         return None
 
+    def _item_id(self, href: str) -> str | None:
+        """The id search will give the item at ``href`` (after
+        :meth:`_normalise`), if its URL alone tells -- so a search by ids
+        skips the others without fetching them; ``None``, fetch and check,
+        by default."""
+        return None
+
     def _normalise(self, item: dict, href: str) -> dict:
         """The item as search returns it, once fetched from ``href`` and its
         asset hrefs made absolute -- as is by default; a catalogue whose ids
@@ -97,11 +105,11 @@ class StaticSTACConnector(Connector, abc.ABC):
         with ThreadPoolExecutor(WORKERS) as pool:
             return list(pool.map(fetch, urls))
 
-    def _item_hrefs(self, session, start, stop, area=None) -> list[str]:
+    def _item_hrefs(self, session, start, stop, area=None, ids=None) -> list[str]:
         """Every wanted item URL under :attr:`CATALOG` whose date catalogues
         overlap ``[start, stop]`` and, where its URL tells, whose own date
-        does and whose footprint meets ``area`` (a shapely geometry, or
-        ``None`` for anywhere)."""
+        does, whose footprint meets ``area`` (a shapely geometry, or
+        ``None`` for anywhere) and whose id is one of ``ids`` (if given)."""
         items, level = [], [self.CATALOG]
         while level:
             children = []
@@ -109,13 +117,19 @@ class StaticSTACConnector(Connector, abc.ABC):
                 for link in doc.get("links", []):
                     href = urljoin(url, link["href"])
                     if (link["rel"] == "item" and self._wanted(href) and self._may_meet(href, area)
-                            and overlaps(self._item_period(href), start, stop)):
+                            and overlaps(self._item_period(href), start, stop) and self._may_be(href, ids)):
                         items.append(href)
                     elif link["rel"] == "child" and overlaps(self._period(link), start, stop):
                         children.append(href)
             logger.debug("static STAC: %d catalogue(s) read, %d item(s) so far", len(level), len(items))
             level = children
         return items
+
+    def _may_be(self, href: str, ids) -> bool:
+        if not ids:
+            return True
+        item_id = self._item_id(href)
+        return item_id is None or item_id in ids
 
     def _may_meet(self, href: str, area) -> bool:
         if area is None:
@@ -139,7 +153,7 @@ class StaticSTACConnector(Connector, abc.ABC):
         start, stop = utc(start_datetime), utc(stop_datetime)
         session = self._get_session()
         area = shapely.geometry.shape(geometry_of(geojson)) if geojson is not None else None
-        hrefs = self._item_hrefs(session, start, stop, area)
+        hrefs = self._item_hrefs(session, start, stop, area, ids)
         items = []
         for href, item in zip(hrefs, self._fetch_all(session, hrefs)):
             absolute_assets(item, href)

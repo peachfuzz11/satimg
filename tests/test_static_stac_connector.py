@@ -184,9 +184,22 @@ def test_items_outside_the_time_range_by_their_url_are_never_fetched():
 
 class _Renamed(_Connector):
     def _normalise(self, item, href):
-        item["id"] = item["id"].upper()
-        return item
+        return {**item, "id": item["id"].upper()}  # a copy: DOCS is shared
 
 
 def test_items_are_normalised_before_the_id_filter():
     assert [i["id"] for i in _Renamed().search(ids=["A", "D"])] == ["A", "D"]
+
+
+class _Named(_Connector):
+    """Item URLs that tell the item's id: its file name."""
+
+    def _item_id(self, href):
+        return href.rsplit("/", 1)[1].removesuffix(".json")
+
+
+def test_a_search_by_ids_fetches_only_their_items_when_urls_tell():
+    connector = _Named()
+    assert [i["id"] for i in connector.search(ids=["d"])] == ["d"]
+    fetched = {u for u in connector.session.urls if not u.endswith("catalog.json")}
+    assert fetched == {"https://bucket/stac/2025/2025-03/d/d.json"}

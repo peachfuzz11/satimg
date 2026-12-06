@@ -53,13 +53,17 @@ class MaxarVisualConnector(VantorVisualConnector):
         day = datetime.datetime.strptime(ITEM.search(href)["date"], "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc)
         return day, day + datetime.timedelta(days=1)
 
+    def _item_id(self, href: str) -> str:
+        """``<collect id>-<quadkey>``, as :meth:`_normalise` gives it."""
+        m = ITEM.search(href)
+        return f"{m['collect']}-{m['quadkey']}"
+
     def _normalise(self, item: dict, href: str) -> dict:
         """``<collect id>-<quadkey>`` for its id (no slashes), and the
         standard ``license`` (its collections', the same for every event)
         and ``eo:cloud_cover`` (Maxar's ``tile:clouds_percent``) in its
         properties."""
-        m = ITEM.search(href)
-        item["id"] = f"{m['collect']}-{m['quadkey']}"
+        item["id"] = self._item_id(href)
         props = item["properties"]
         props.setdefault("license", LICENSE)
         if "eo:cloud_cover" not in props and "tile:clouds_percent" in props:

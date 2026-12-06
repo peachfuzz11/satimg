@@ -104,6 +104,13 @@ def test_search_skips_tiles_far_from_the_area_unfetched():
     assert not connector._may_meet(far, point)
 
 
+def test_item_id_is_the_items_file_name():
+    connector = SatellogicL1Connector()
+    href = "https://bucket/data/json/zone=11N/region=307602_4501997/date=2022-07-12/20220712_191748_SN27_11N_307602_4501997_metadata.json"
+    assert connector._item_id(href) == "20220712_191748_SN27_11N_307602_4501997"
+    assert connector._item_id("https://bucket/data/json/other.json") is None
+
+
 def test_download_takes_toa_visual_quick_look_and_item(tmp_path, monkeypatch, item):
     fetched = {}
 

@@ -98,6 +98,7 @@ def test_item_urls_give_tile_and_day():
     assert connector._wanted(HREF)
     assert not connector._wanted(HREF.replace("/ard/17/031331120213/2022-04-20/10300100D0965E00.json",
                                               "/ard/acquisition_collections/10300100D0965E00_collection.json"))
+    assert connector._item_id(HREF) == NAME
     assert connector._footprint(HREF).equals(tile_footprint(17, "031331120213"))
     assert connector._item_period(HREF) == (datetime.datetime(2022, 4, 20, tzinfo=UTC),
                                             datetime.datetime(2022, 4, 21, tzinfo=UTC))

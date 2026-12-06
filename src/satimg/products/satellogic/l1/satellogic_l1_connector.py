@@ -35,6 +35,11 @@ class SatellogicL1Connector(StaticSTACConnector):
         """The tile's area, from the id its item's file name starts with."""
         return footprint_from_name(posixpath.basename(href))
 
+    def _item_id(self, href: str) -> str | None:
+        """The tile's id: its item's file name, ``<id>_metadata.json``."""
+        name = posixpath.basename(href).removesuffix("_metadata.json")
+        return name if footprint_from_name(name) is not None else None
+
     def download(self, item: dict, save_path: str) -> str:
         """Zip the TOA and visual images, the quick-look and the item itself
         to ``save_path``, as ``<tile id>/<file>`` -- a few hundred KB."""
