@@ -429,7 +429,7 @@ open data, each as a static STAC catalogue, downloadable with no account:
 
 | | Satellites | Resolution | What | Licence |
 |---|---|---|---|---|
-| **Vantor** (formerly Maxar) | WorldView, GeoEye, Legion | ~0.3-0.5 m | Disasters, before and after | CC BY-NC 4.0 |
+| **Vantor** (formerly Maxar) | WorldView, GeoEye, Legion | ~0.3-0.5 m | Disasters, before and after (2025 on; Maxar's catalogue: 2015-2025) | CC BY-NC 4.0 |
 | **Planet** | Pelican, SkySat, PlanetScope | ~0.5 m (3 m PlanetScope) | Disasters, before and after | CC BY-NC 4.0 |
 | **Satellogic** EarthView | NewSat | 1 m | Wide-area tiles, July-December 2022 | CC BY 4.0 |
 
@@ -467,7 +467,14 @@ rectangle). Planet scenes and Satellogic tiles are on north-up UTM grids.
 All have overviews, so `visual_overview` and `thumbnail` stay cheap. The
 metadata is scene values only -- no per-pixel fields.
 
-`get_connector("vantor-visual")` / `"planet-ortho"` / `"satellogic-l1"`:
+Maxar's own catalogue, the same program's from before the rename, holds
+the events of 2015-2025 -- hurricanes Ian, Idalia, Helene and Milton in
+Florida among them. Its images are cut into Maxar's 5 km UTM tiles, one
+product per tile (`1050010038C4D100-031331120231`: the collect id and the
+tile's quadkey), on the tile's UTM grid instead of EPSG:4326, with no
+quick-look. `VantorVisual` opens them too.
+
+`get_connector("vantor-visual")` / `"maxar-visual"` / `"planet-ortho"` / `"satellogic-l1"`:
 
 ```python
 connector = get_connector("planet-ortho")                 # or analytic=True for every band
@@ -479,7 +486,10 @@ Vantor's and Planet's catalogues are one branch per disaster, named for it
 but holding images from months or years before it, so `search` reads every
 item each time: a few hundred files, 5-15 s. Planet's mosaics are left out:
 only scenes are listed. A Vantor download is the strip plus its quick-look
-(tens to hundreds of MB). A Planet download is the visual image, the
+(tens to hundreds of MB). Maxar's catalogue is bigger -- about 1,200
+acquisitions -- but an item's URL gives its tile and day, so `search`
+fetches only the items in its area and time range, after reading the
+acquisitions' lists: ~20-30 s. A Maxar download is one tile (~50-100 MB). A Planet download is the visual image, the
 usable-data mask (`_udm2.tif`) and the quick-look; the analytic image is
 several times bigger (a Pelican scene: ~0.7 GB visual, ~4 GB pan-sharpened),
 so it comes only with `analytic=True`.

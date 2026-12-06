@@ -14,6 +14,9 @@ The committed fixtures, all downloaded with satimg's own connectors:
 * ``B120001101250A10`` -- Vantor, Legion LG02, 2026-09-07, Nepal floods
   (post-event, mostly cloud): rows / cols :data:`VANTOR_WINDOW`, across the
   strip's edge, black outside it (~40 %).
+* ``10300100D0965E00-031331120213`` -- Maxar ARD tile, WorldView-2,
+  2022-04-20, Tampa (Hurricane Ian event, pre-event): rows / cols
+  ``2048 8000``, across the tile's black edge at the top.
 * ``20251103_132926_ssc1d3_0024`` -- Planet SkySat scene with its
   pan-sharpened image, 2025-11-03, Hurricane Melissa, Savanna-la-Mar,
   Jamaica: rows / cols :data:`PLANET_WINDOW`, the town at the scene's

@@ -16,6 +16,7 @@ PRODUCT_PATHS = {
     "landsat": _PRODUCTS / "LC09_L1TP_194022_20251013_20251013_02_T1",
     # cut down by tests/minify_optical.py
     "vantor": _PRODUCTS / "B120001101250A10",
+    "maxar": _PRODUCTS / "10300100D0965E00-031331120213",
     "planet": _PRODUCTS / "20251103_132926_ssc1d3_0024",
     "satellogic": _PRODUCTS / "20220701_191118_SN27_11N_302226_4501997",
 }
