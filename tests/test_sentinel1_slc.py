@@ -1,0 +1,291 @@
+import json
+import zipfile
+
+import numpy
+import pytest
+
+import satimg
+from satimg.connectors.connector_factory import get_connector
+from satimg.geoid import geoid_height
+from satimg.products.sentinel1.grd.sentinel1_grd import Sentinel1GRD
+from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
+from satimg.products.sentinel1.slc.sentinel1_slc import Sentinel1SLC
+from satimg.products.sentinel1.slc.sentinel1_slc_asf_connector import Sentinel1SLCASFConnector
+from satimg.registry import resolve, scene_key
+from satimg.source.source_factory import open_source
+from tests import sentinel1_slc_fixture as fx
+
+SPEED = 7.5  # m/s
+
+
+@pytest.fixture(scope="module")
+def safe(tmp_path_factory):
+    return fx.build(tmp_path_factory.mktemp("s1slc"))
+
+
+@pytest.fixture(scope="module")
+def product(safe):
+    with satimg.open(str(safe)) as p:
+        yield p
+
+
+@pytest.mark.parametrize("name", [
+    fx.NAME,
+    "S1B_IW_SLC__1SSH_20200407T185759_20200407T185826_021042_027EAA_ABCD.SAFE",
+    "S1C_EW_SLC__1SDH_20250101T000000_20250101T000100_000001_000001_0000.SAFE",
+])
+def test_resolves(name):
+    assert resolve(name) is Sentinel1SLC
+
+
+def test_a_grd_is_not_a_slc():
+    assert resolve("S1A_IW_GRDH_1SDV_20210102T224803_20210102T224828_035965_04368F_4953_COG.SAFE") is Sentinel1GRD
+
+
+def test_scene_key_ignores_the_unique_id():
+    assert scene_key(fx.NAME) == "S1A_IW_SLC__1SDV_20260801T061010_20260801T061037_059999_07AAAA"
+    assert scene_key(fx.NAME.replace("1234", "ABCD") + ".zip") == scene_key(fx.NAME)
+
+
+# -- parsing ------------------------------------------------------------------
+def test_swath_files_pair_each_measurement_with_its_annotation(safe):
+    files = parsing.swath_files(open_source(str(safe)))
+    assert list(files) == ["IW1", "IW2"]
+    assert list(files["IW1"]) == ["vv", "vh"]
+    for pol in files["IW2"].values():
+        assert pol["measurement"].startswith("measurement/s1a-iw2-slc-") and pol["measurement"].endswith(".tiff")
+        assert pol["annotation"].startswith("annotation/s1a-iw2-slc-") and pol["annotation"].endswith(".xml")
+
+
+def test_a_safe_without_slc_swaths_is_refused(tmp_path):
+    (tmp_path / "measurement").mkdir()
+    (tmp_path / "annotation").mkdir()
+    with pytest.raises(FileNotFoundError):
+        parsing.swath_files(open_source(str(tmp_path)))
+
+
+# -- product ------------------------------------------------------------------
+def test_opens_the_first_swath(product):
+    assert isinstance(product, Sentinel1SLC)
+    assert (product.swath, product.swaths, product.mode) == ("IW1", ["IW1", "IW2"], "IW")
+    assert product.shape == (2, fx.HEIGHT, fx.WIDTH)
+    assert list(product.raw.band.values) == ["VV", "VH"]
+    assert product.timestamp.isoformat() == "2026-08-01T06:10:23.500000"
+    attrs = product.metadata.attrs
+    assert (attrs["swath"], attrs["lines_per_burst"], attrs["burst_count"]) == ("IW1", fx.LINES_PER_BURST, fx.BURSTS)
+    assert attrs["pass"] == "Ascending"
+
+
+def test_picks_a_swath(safe):
+    with Sentinel1SLC(open_source(str(safe)), swath="iw2") as p:
+        assert p.swath == "IW2"
+        # IW2's own image: no ship in it
+        assert abs(p.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
+    with pytest.raises(ValueError, match="IW3"):
+        Sentinel1SLC(open_source(str(safe)), swath="IW3")
+
+
+def test_raw_is_the_complex_image(product):
+    assert product.dtype == numpy.complex64
+    vv = product.raw.sel(band="VV").values
+    assert abs(vv[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+    assert abs(vv[10, 10]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
+    assert numpy.angle(vv[fx.SHIP]) == pytest.approx(numpy.pi / 4, abs=1e-2)  # the phase survives
+    assert (vv[fx.LINES_PER_BURST] == 0).all()  # a burst's first line
+    assert abs(product.raw.sel(band="VH").values[10, 10]) ** 2 == pytest.approx(fx.SEA_POWER / 16, rel=1e-2)
+
+
+def test_visual_ship_bright_sea_dark_invalid_black(product):
+    v = product.visual.values[0]
+    assert product.visual.dtype == numpy.uint8
+    assert v[fx.SHIP] > 240
+    assert v[10, 10] < 100
+    assert (v[fx.LINES_PER_BURST] == 0).all()
+
+
+def test_patches_carry_the_ship(product):
+    patch = next(p for p in product.patches_at([(fx.SHIP[1], fx.SHIP[0])], 32))
+    assert patch.visual.values[0, 16, 16] > 240
+    assert patch.raw.dtype == numpy.complex64
+
+
+def test_thumbnail_is_greyscale_preview(product):
+    assert product.thumbnail().mode == "L"
+
+
+def test_zip_native(safe, tmp_path):
+    archive = tmp_path / (fx.NAME[:-5] + ".zip")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
+        for f in sorted(safe.rglob("*")):
+            z.write(f, f"{fx.NAME}/{f.relative_to(safe)}")
+    with satimg.open(str(archive)) as p:
+        assert isinstance(p, Sentinel1SLC)
+        assert abs(p.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+
+
+# -- geometry ------------------------------------------------------------------
+def test_metadata_is_the_geolocation_grid(product):
+    m = product.metadata
+    assert set(m.fields) == {"incidence_angle", "elevation_angle", "slant_range_time", "height"}
+    assert m.incidence_angle.at((0, 0)) == pytest.approx(fx.INCIDENCE_0)
+    assert m.incidence_angle.at((0, fx.WIDTH - 1)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * (fx.WIDTH - 1))
+
+
+def test_the_default_transformer_is_the_grid_moved_by_slant_range_layover(product):
+    # a ship on the geoid sits dz * cos(incidence) of slant range nearer than the grid's own point
+    terrain, default = product.terrain_transformer._timed._gcps, product.transformer._timed._gcps
+    assert len(terrain) == len(fx.NODE_ROWS) * len(fx.NODE_COLS)
+    for g, m in zip(terrain, default, strict=True):
+        inc = numpy.radians(fx.INCIDENCE_0 + 0.01 * g.col)
+        shift = (0.0 - float(geoid_height(g.y, g.x))) * numpy.cos(inc) / fx.RANGE_SPACING
+        assert m.row == g.row and m.col == pytest.approx(g.col + shift, abs=1e-6)
+
+
+@pytest.fixture(scope="module")
+def centre(product):
+    return tuple(product.transformer.latlon_to_rowcol(fx.TARGET)[0])
+
+
+def test_heading_to_los_follows_the_right_look(product, centre):
+    assert product.heading_to_los(centre, fx.LOOK) == pytest.approx(0.0, abs=0.1)
+    assert abs(product.heading_to_los(centre, fx.PLATFORM_HEADING)) == pytest.approx(90.0, abs=0.1)
+
+
+def test_closing_target_shifts_forward_by_the_textbook_amount(product, centre):
+    towards_satellite = (fx.LOOK + 180) % 360
+    shift = product.doppler_azimuth_shift_m(centre, SPEED, towards_satellite)
+    expected = SPEED * numpy.sin(numpy.deg2rad(fx.INCIDENCE_0)) * fx.SLANT_RANGE_0 / orbit_speed()
+    assert shift == pytest.approx(expected, rel=2e-2)
+    assert product.doppler_azimuth_shift_m(centre, SPEED, fx.LOOK) == pytest.approx(-expected, rel=2e-2)
+
+
+def orbit_speed() -> float:
+    from tests import orbit_fixture
+
+    return orbit_fixture.SPEED
+
+
+def test_correct_position_undoes_the_shift(product, centre):
+    towards_satellite = (fx.LOOK + 180) % 360
+    true_lat, true_lon = product.transformer.rowcol_to_latlon(centre)[0]
+    shift = product.doppler_pixel_shift(centre, SPEED, towards_satellite)
+    seen_lat, seen_lon = product.transformer.rowcol_to_latlon(numpy.add(centre, shift))[0]
+    lat, lon = product.correct_position(seen_lat, seen_lon, SPEED, towards_satellite)
+    assert (lat, lon) == pytest.approx((true_lat, true_lon), abs=1e-5)
+
+
+def test_stored_geometry_keeps_the_sar_methods(product, centre):
+    stored = satimg.SAROrbitGeometry.from_dict(json.loads(json.dumps(product.geometry.to_dict())))
+    assert (stored.height, stored.width) == (fx.HEIGHT, fx.WIDTH)
+    assert stored.doppler_azimuth_shift_m(centre, SPEED, 10.0) == pytest.approx(
+        product.doppler_azimuth_shift_m(centre, SPEED, 10.0)
+    )
+
+
+# -- connector ----------------------------------------------------------------
+def test_connector_searches_asf_for_iw_slc(monkeypatch):
+    from satimg.connectors import asf_connector
+
+    seen = {}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"features": [{"properties": {"sceneName": "S1B_X", "url": "https://asf/S1B_X.zip"}}]}
+
+    monkeypatch.setattr(asf_connector.requests, "get", lambda url, params, timeout: seen.update(params=params) or Reply())
+    connector = get_connector("sentinel-1-slc-asf")
+    assert isinstance(connector, Sentinel1SLCASFConnector)
+    items = connector.search(ids=["S1B_X"], platform="S1B")
+    assert (seen["params"]["dataset"], seen["params"]["processingLevel"], seen["params"]["beamMode"]) == (
+        "SENTINEL-1", "SLC", "IW",
+    )
+    assert items[0]["assets"]["data"]["href"] == "https://asf/S1B_X.zip"
+
+
+def test_cdse_connector_asks_for_iw_slc():
+    from satimg.products.sentinel1.slc.sentinel1_slc_connector import Sentinel1SLCConnector
+
+    connector = get_connector("sentinel-1-slc")
+    assert isinstance(connector, Sentinel1SLCConnector)
+    assert (connector.collection, connector.product_type) == ("sentinel-1-slc", "IW_SLC__1S")
+
+
+# -- native frame (as for the GRD): rows run along the platform heading, samples along the look ---------
+def _angle_diff(a, b):
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
+def test_heading_in_image_follows_the_swath_frame(product, centre):
+    # an angle in pixel space: the 1.1 degrees of UTM grid convergence at the fixture's longitude show up
+    # as ~4 degrees, as a pixel is 14 m along the track and ~4 m across it (a GRD's are square)
+    platform = product.metadata.attrs["platform_heading"] % 360.0
+    for offset, image in ((0.0, 180.0), (180.0, 0.0), (90.0, 90.0), (-90.0, 270.0)):
+        got = product.heading_in_image(centre, (platform + offset) % 360.0)
+        assert _angle_diff(got, image) == pytest.approx(0.0, abs=5.0)
+    for heading in (0.0, 73.0, 190.0, 300.0):
+        image = product.heading_in_image(centre, heading)
+        assert _angle_diff(product.heading_from_image(centre, image), heading) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_the_doppler_shift_runs_along_the_rows(product, centre):
+    towards_satellite = (fx.LOOK + 180) % 360
+    d_row, d_col = product.doppler_pixel_shift(centre, SPEED, towards_satellite)
+    spacing = product.metadata.attrs["azimuth_pixel_spacing"]
+    assert d_row > 0 and abs(d_col) < 0.1 * d_row  # a closing target, later in azimuth time (the same anisotropy)
+    assert d_row == pytest.approx(product.doppler_azimuth_shift_m(centre, SPEED, towards_satellite) / spacing, rel=0.05)
+
+
+# -- bursts: stacked without overlap in the image, overlapping in time ---------------------------------
+def _metres(a, b):
+    from pyproj import Geod
+
+    return Geod(ellps="WGS84").inv(a[1], a[0], b[1], b[0])[2]
+
+
+def test_lines_advance_at_their_true_spacing_across_the_stack(product):
+    # a burst's lines are DY apart on the ground; the next burst starts only (lines - overlap) line-times on
+    t = product.transformer
+    col = fx.WIDTH // 2
+    per_line = fx.DY_PER_ROW
+    for burst in range(fx.BURSTS):
+        first, last = burst * fx.LINES_PER_BURST, (burst + 1) * fx.LINES_PER_BURST - 1
+        span = _metres(t.rowcol_to_latlon((first, col))[0], t.rowcol_to_latlon((last, col))[0])
+        assert span == pytest.approx((last - first) * per_line, rel=2e-3)
+    a = t.rowcol_to_latlon((0, col))[0]
+    b = t.rowcol_to_latlon((fx.LINES_PER_BURST, col))[0]  # the second burst's first line
+    assert _metres(a, b) == pytest.approx((fx.LINES_PER_BURST - fx.OVERLAP) * per_line, rel=2e-3)
+
+
+def test_the_overlap_is_one_ground_strip_seen_by_two_bursts(product):
+    # line 299 (the first burst's last) and line 329 (the second's 30th) were imaged at the same time
+    t = product.transformer
+    last_of_first = t.rowcol_to_latlon((fx.LINES_PER_BURST - 1, 500))[0]
+    same_in_second = t.rowcol_to_latlon((fx.LINES_PER_BURST + fx.OVERLAP - 1, 500))[0]
+    assert _metres(last_of_first, same_in_second) < 1.0
+
+
+def test_a_point_is_placed_in_the_burst_nearest_its_middle(product):
+    t = product.transformer
+    # the middle of the overlap is where the choice changes sides
+    for row in (10, 150, 449, 700):  # inside a burst's own part: the same row comes back (the inverse's
+        # continuous coordinates put a pixel's centre half a pixel on)
+        assert t.latlon_to_rowcol(t.rowcol_to_latlon((row, 400)))[0, 0] == pytest.approx(row + 0.5, abs=0.1)
+    row = fx.LINES_PER_BURST - 1  # in the overlap: the second burst's copy of the same ground
+    back = t.latlon_to_rowcol(t.rowcol_to_latlon((row, 400)))[0, 0]
+    assert back == pytest.approx(row + fx.OVERLAP + 0.5, abs=0.1)
+
+
+def test_the_stored_geometry_keeps_the_burst_transformer(product):
+    from satimg.transform.burst_transformer import BurstTransformer
+    from satimg.transform.transformer_factory import load_transformer
+
+    assert isinstance(product.transformer, BurstTransformer)
+    again = load_transformer(json.loads(json.dumps(product.transformer.to_dict())))
+    assert isinstance(again, BurstTransformer)
+    rc = numpy.array([[5.0, 30.0], [440.0, 700.0], [820.0, 900.0]])
+    numpy.testing.assert_allclose(again.rowcol_to_latlon(rc), product.transformer.rowcol_to_latlon(rc), atol=1e-9)
+    ll = product.transformer.rowcol_to_latlon(rc)
+    numpy.testing.assert_allclose(again.latlon_to_rowcol(ll), product.transformer.latlon_to_rowcol(ll), atol=1e-6)

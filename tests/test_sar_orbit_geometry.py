@@ -1,7 +1,7 @@
 """The moving-target correction and heading conversions every SAR product
 shares (:class:`~satimg.sar_product.SARProduct`, on
 ``satimg/sar_orbit_geometry.py``): Sentinel-1 (real minified IW and EW
-products), NISAR, Umbra, Capella, ICEYE. The NISAR, Capella and ICEYE
+products and synthetic IW SLC), NISAR (GCOV and RSLC), Umbra, Capella, ICEYE. The NISAR, Capella and ICEYE
 fixtures fly a straight broadside orbit (``orbit_fixture``), for which the
 textbook shift is exact; Umbra's orbit is rebuilt from its scene-centre
 geometry."""
@@ -15,7 +15,15 @@ import satimg
 from satimg import sar
 from satimg.sar_orbit_geometry import SAROrbitGeometry
 from satimg.sar_product import SARProduct
-from tests import capella_fixture, iceye_fixture, nisar_fixture, orbit_fixture, umbra_fixture
+from tests import (
+    capella_fixture,
+    iceye_fixture,
+    nisar_fixture,
+    nisar_rslc_fixture,
+    orbit_fixture,
+    sentinel1_slc_fixture,
+    umbra_fixture,
+)
 from tests.conftest import PRODUCT_PATHS
 
 #: m/s -- slow enough that the shift stays inside the small fixture images
@@ -30,13 +38,18 @@ INTERFACE = (
 )
 
 
-@pytest.fixture(scope="module", params=["sentinel1_iw", "sentinel1_ew", "nisar", "umbra", "capella", "iceye"])
+@pytest.fixture(scope="module", params=["sentinel1_iw", "sentinel1_ew", "sentinel1_slc", "nisar", "nisar_rslc", "umbra", "capella", "iceye"])
 def product(request, tmp_path_factory):
     if request.param in PRODUCT_PATHS:
         path = PRODUCT_PATHS[request.param]
     elif request.param == "nisar":
         path = tmp_path_factory.mktemp("nisar") / nisar_fixture.NAME
         nisar_fixture.build(path)
+    elif request.param == "nisar_rslc":
+        path = tmp_path_factory.mktemp("nisar_rslc") / nisar_rslc_fixture.NAME
+        nisar_rslc_fixture.build(path)
+    elif request.param == "sentinel1_slc":
+        path = sentinel1_slc_fixture.build(tmp_path_factory.mktemp("sentinel1_slc"))
     else:
         fx = {"umbra": umbra_fixture, **FIXTURES}[request.param]
         path = fx.build(tmp_path_factory.mktemp(request.param))
@@ -56,7 +69,7 @@ def _look(product, rowcol):
 def test_every_sar_product_has_the_same_interface():
     sar_products = [cls for cls in vars(satimg).values() if isinstance(cls, type) and issubclass(cls, SARProduct)]
     assert {cls.__name__ for cls in sar_products} == {
-        "SARProduct", "Sentinel1GRD", "NisarGCOV", "UmbraGEC", "CapellaGEC", "IceyeGRD"
+        "SARProduct", "Sentinel1GRD", "Sentinel1SLC", "NisarGCOV", "NisarRSLC", "UmbraGEC", "CapellaGEC", "IceyeGRD"
     }
     for cls in sar_products:
         for name in INTERFACE:

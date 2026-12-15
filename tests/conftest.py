@@ -44,3 +44,25 @@ def sentinel2_l1c():
 @pytest.fixture(scope="module")
 def landsat():
     return _product("landsat")
+
+
+@pytest.fixture(scope="module")
+def sentinel1_slc(tmp_path_factory):
+    """The synthetic IW SLC (``tests/sentinel1_slc_fixture.py``)."""
+    import satimg
+    from tests import sentinel1_slc_fixture
+
+    with satimg.open(str(sentinel1_slc_fixture.build(tmp_path_factory.mktemp("sentinel1_slc")))) as p:
+        yield p
+
+
+@pytest.fixture(scope="module")
+def nisar_rslc(tmp_path_factory):
+    """The synthetic NISAR RSLC (``tests/nisar_rslc_fixture.py``)."""
+    import satimg
+    from tests import nisar_rslc_fixture
+
+    path = tmp_path_factory.mktemp("nisar_rslc") / nisar_rslc_fixture.NAME
+    nisar_rslc_fixture.build(path)
+    with satimg.open(str(path)) as p:
+        yield p

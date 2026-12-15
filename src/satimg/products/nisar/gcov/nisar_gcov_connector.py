@@ -22,9 +22,8 @@ import requests  # noqa: F401  (kept importable here: tests patch ``requests.get
 
 
 class NisarGCOVConnector(ASFConnector):
-    """NISAR L-band products from the ASF DAAC; GCOV by default (pass
-    ``processing_level=`` for another, e.g. ``"RSLC"`` -- though only GCOV
-    opens as a product)."""
+    """NISAR L-band GCOV products from the ASF DAAC. (``RSLC`` has its own
+    connector, :class:`~satimg.products.nisar.rslc.nisar_rslc_connector.NisarRSLCConnector`.)"""
 
     collection = "nisar-gcov"
     DATASET = "NISAR"

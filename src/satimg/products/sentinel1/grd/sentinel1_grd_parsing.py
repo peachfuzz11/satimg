@@ -114,6 +114,7 @@ def read_geolocation(
             "latitude": float(gp.findtext("latitude")),
             "longitude": float(gp.findtext("longitude")),
             "height": float(gp.findtext("height")),
+            "azimuth_time": gp.findtext("azimuthTime"),
         }
         for name, (tag, _units) in GEOLOC_FIELDS.items():
             pt[name] = float(gp.findtext(tag))
@@ -145,7 +146,9 @@ def build_transformer(points: list[dict]) -> GCPTransformer:
     return GCPTransformer(gcps, CRS.from_epsg(4326))
 
 
-def build_sea_level_transformer(points: list[dict], range_pixel_spacing: float) -> GCPTransformer:
+def build_sea_level_transformer(
+    points: list[dict], range_pixel_spacing: float, ground_range: bool = True
+) -> GCPTransformer:
     """A :class:`~satimg.transform.gcp_transformer.GCPTransformer` for a target on the sea surface.
 
     The grid's latitude / longitude belong to its ``height`` above the ellipsoid (a DEM's, about 0 m over the sea). A ship
@@ -153,13 +156,17 @@ def build_sea_level_transformer(points: list[dict], range_pixel_spacing: float) 
     metres higher than the grid's point appears ``dz / tan(incidence)`` metres further along the range: in the ground-range
     image, ``dz / (tan(incidence) * range_pixel_spacing)`` pixels in the column. Every grid point is moved by that; rows
     stay. (Measured on xView3's ships: placed at the grid's 0 m they sat 5 to 6 pixels off across track, on the geoid
-    within 1.)"""
+    within 1.)
+
+    ``ground_range`` is whether the image is in ground range (GRD) or in slant range (SLC), where the same ``dz`` is
+    ``dz * cos(incidence)`` metres of slant range and ``range_pixel_spacing`` the slant one."""
     lat = numpy.array([p["latitude"] for p in points])
     lon = numpy.array([p["longitude"] for p in points])
     sea = geoid_height(lat, lon)
     height = numpy.array([p["height"] for p in points])
     incidence = numpy.radians([p["incidence_angle"] for p in points])
-    shift = (height - sea) / (numpy.tan(incidence) * range_pixel_spacing)
+    metres_per_dz = numpy.tan(incidence) if ground_range else 1 / numpy.cos(incidence)
+    shift = (height - sea) / (metres_per_dz * range_pixel_spacing)
     gcps = [
         GroundControlPoint(row=p["row"], col=p["col"] + d, x=p["longitude"], y=p["latitude"], z=z)
         for p, d, z in zip(points, shift, sea, strict=True)

@@ -54,6 +54,10 @@ class NisarGCOV(SARProduct):
     (:class:`~satimg.sar_product.SARProduct`) work from.
     """
 
+    @classmethod
+    def scene_key(cls, name: str) -> str | None:
+        return nisar_gcov_parsing.scene_key(name)
+
     def __init__(self, source: Source):
         super().__init__(source)
         self._h5 = nisar_gcov_parsing.find_h5(self._source)

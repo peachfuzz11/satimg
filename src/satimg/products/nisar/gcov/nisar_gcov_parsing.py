@@ -54,6 +54,18 @@ PLANE_FIELDS = {
 MAX_CUBE_NODES = 128
 
 
+#: ``NISAR_L2_PR_GCOV_<cycle>_<track>_<A|D>_<frame>_<mode>_<pols>_A_<start>_<stop>_<CRID>_<...>_<counter>[.h5]``
+_SCENE_NAME = re.compile(r"^(NISAR_L[12]_.+_\d{8}T\d{6}_\d{8}T\d{6})_[A-Z]\d{5}_.*?(?:\.h5)?$")
+
+
+def scene_key(name: str) -> str | None:
+    """``name`` without what changes when JPL reprocesses the granule (its
+    composite release id, coverage flags and counter, after the stop time) and
+    without ``.h5`` -- or None if it is not a NISAR granule name."""
+    match = _SCENE_NAME.match(name)
+    return match.group(1) if match else None
+
+
 def find_h5(source: Source) -> str:
     """Root-relative path of the product's ``.h5``: the source itself when it
     is one file (named with ``.h5`` or not: ``download`` writes it to whatever
@@ -156,12 +168,11 @@ def read_grid(h5) -> dict:
     }
 
 
-def _subsample(n: int) -> numpy.ndarray:
-    """At most :data:`MAX_CUBE_NODES` evenly spread indices into ``n``, both
-    ends kept."""
-    if n <= MAX_CUBE_NODES:
+def _subsample(n: int, most: int = MAX_CUBE_NODES) -> numpy.ndarray:
+    """At most ``most`` evenly spread indices into ``n``, both ends kept."""
+    if n <= most:
         return numpy.arange(n)
-    return numpy.unique(numpy.linspace(0, n - 1, MAX_CUBE_NODES).round().astype(int))
+    return numpy.unique(numpy.linspace(0, n - 1, most).round().astype(int))
 
 
 def _at_sea_level(cube: numpy.ndarray, heights: numpy.ndarray) -> numpy.ndarray:
@@ -205,11 +216,12 @@ def read_radar_grid(h5, transform: Affine) -> dict:
     return out
 
 
-def orbit(h5, epoch: datetime.datetime) -> dict:
+def orbit(h5, epoch: datetime.datetime, path: str = ORBIT) -> dict:
     """The sensor orbit as
     :class:`~satimg.sar_orbit_geometry.SAROrbitGeometry` reads it: the
-    product's orbit state vectors (Earth-fixed), timed from ``epoch``."""
-    group = h5[ORBIT]
+    product's orbit state vectors (Earth-fixed, ``path`` the group holding
+    them), timed from ``epoch``."""
+    group = h5[path]
     times = group["time"]
     offset = (_epoch(_str(times.attrs["units"])) - epoch).total_seconds()
     return {
