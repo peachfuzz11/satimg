@@ -1,0 +1,134 @@
+"""A small synthetic Sentinel-1 IW SLC ``.SAFE``: two subswaths (IW1, IW2),
+VV and VH each, three bursts of 30 lines, 120 samples. An ascending,
+right-looking scene off Lofoten; sea everywhere, one bright 'ship' in IW1 at
+:data:`SHIP`, and a zero (no-data) strip at the head of every burst's first
+samples. Real products are gigabytes; the tests build their own."""
+
+from __future__ import annotations
+
+import datetime
+from pathlib import Path
+
+import numpy
+import rasterio
+from pyproj import Transformer
+
+from tests import orbit_fixture
+
+NAME = "S1A_IW_SLC__1SDV_20260801T061010_20260801T061037_059999_07AAAA_1234.SAFE"
+SWATHS = ("IW1", "IW2")
+POLS = ("vv", "vh")
+
+LINES_PER_BURST, BURSTS, WIDTH = 30, 3, 120
+HEIGHT = LINES_PER_BURST * BURSTS
+RANGE_SPACING, AZIMUTH_SPACING = 2.3, 14.1
+START = datetime.datetime(2026, 8, 1, 6, 10, 10)
+STOP = datetime.datetime(2026, 8, 1, 6, 10, 37)
+#: (row, col) of the bright target in IW1
+SHIP = (45, 60)
+SEA_POWER, SHIP_POWER = 32.0, 90_000.0  # DN squared
+
+EPSG = 32633
+X0, Y0 = 450_000.0, 7_600_000.0
+#: metres per sample / line on the ground, the swath's own
+DX_PER_COL, DY_PER_ROW = 4.0, 14.0
+PLATFORM_HEADING = 348.0
+LOOK = (PLATFORM_HEADING + 90.0) % 360  # right-looking
+INCIDENCE_0, SLANT_RANGE_0 = 35.0, 850_000.0
+ORBIT_OFFSET = 13.5  # seconds from the scene's start to its centre
+NODE_ROWS, NODE_COLS = (0, 30, 60, 89), (0, 40, 80, 119)
+LIGHT_SPEED = 299_792_458.0
+#: swath IW2 sits this many samples further out in range
+IW2_COLS = 120
+
+CENTRE_UTM = (X0 + DX_PER_COL * (WIDTH - 1) / 2, Y0 + DY_PER_ROW * (HEIGHT - 1) / 2)
+TARGET = tuple(reversed(Transformer.from_crs(EPSG, 4326, always_xy=True).transform(*CENTRE_UTM)))
+
+
+def _time(offset: float) -> str:
+    return (START + datetime.timedelta(seconds=offset)).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _manifest() -> str:
+    to_latlon = Transformer.from_crs(EPSG, 4326, always_xy=True)
+    corners = [(X0, Y0), (X0 + DX_PER_COL * WIDTH, Y0), (X0 + DX_PER_COL * WIDTH, Y0 + DY_PER_ROW * HEIGHT), (X0, Y0 + DY_PER_ROW * HEIGHT)]
+    coords = " ".join(f"{lat:.6f},{lon:.6f}" for lon, lat in (to_latlon.transform(x, y) for x, y in corners))
+    return f"""<?xml version="1.0"?>
+<xfdu:XFDU xmlns:xfdu="urn:ccsds:schema:xfdu:1" xmlns:safe="http://www.esa.int/safe/sentinel-1.0" xmlns:gml="http://www.opengis.net/gml">
+<metadataSection><metadataObject ID="acquisitionPeriod"><metadataWrap><xmlData>
+<safe:acquisitionPeriod><safe:startTime>{START.strftime('%Y-%m-%dT%H:%M:%S.%f')}</safe:startTime><safe:stopTime>{STOP.strftime('%Y-%m-%dT%H:%M:%S.%f')}</safe:stopTime></safe:acquisitionPeriod>
+</xmlData></metadataWrap></metadataObject>
+<metadataObject ID="measurementFrameSet"><metadataWrap><xmlData><safe:frameSet><safe:frame><safe:footPrint srsName="http://www.opengis.net/gml/srs/epsg.xml#4326"><gml:coordinates>{coords}</gml:coordinates></safe:footPrint></safe:frame></safe:frameSet></xmlData></metadataWrap></metadataObject>
+</metadataSection></xfdu:XFDU>
+"""
+
+
+def _annotation(col_offset: int) -> str:
+    to_latlon = Transformer.from_crs(EPSG, 4326, always_xy=True)
+    heights = (0.0,)
+    inc = numpy.deg2rad(INCIDENCE_0)
+    points = []
+    for row in NODE_ROWS:
+        for col in NODE_COLS:
+            lon, lat = to_latlon.transform(X0 + DX_PER_COL * (col + col_offset), Y0 + DY_PER_ROW * row)
+            slant_time = 2 * (SLANT_RANGE_0 + RANGE_SPACING * (col + col_offset)) / LIGHT_SPEED
+            points.append(
+                f"<geolocationGridPoint><azimuthTime>{_time(row * 0.0)}</azimuthTime><slantRangeTime>{slant_time}</slantRangeTime>"
+                f"<line>{row}</line><pixel>{col}</pixel><latitude>{lat}</latitude><longitude>{lon}</longitude>"
+                f"<height>{heights[0]}</height><incidenceAngle>{INCIDENCE_0 + 0.01 * col}</incidenceAngle>"
+                f"<elevationAngle>{INCIDENCE_0 - 3 + 0.01 * col}</elevationAngle></geolocationGridPoint>"
+            )
+    times, positions, velocities = orbit_fixture.states(
+        *TARGET, look_bearing=LOOK, incidence=INCIDENCE_0, slant_range=SLANT_RANGE_0,
+        right_looking=True, times=numpy.arange(-20.0, 61.0, 10.0) - ORBIT_OFFSET,
+    )
+    orbits = "".join(
+        f"<orbit><time>{_time(ORBIT_OFFSET + t)}</time>"
+        f"<position><x>{p[0]}</x><y>{p[1]}</y><z>{p[2]}</z></position>"
+        f"<velocity><x>{v[0]}</x><y>{v[1]}</y><z>{v[2]}</z></velocity></orbit>"
+        for t, p, v in zip(times, positions, velocities)
+    )
+    bursts = "".join("<burst/>" for _ in range(BURSTS))
+    return f"""<?xml version="1.0"?>
+<product>
+<generalAnnotation><productInformation><pass>Ascending</pass><platformHeading>{PLATFORM_HEADING - 360}</platformHeading></productInformation>
+<orbitList count="{len(times)}">{orbits}</orbitList></generalAnnotation>
+<imageAnnotation><imageInformation><incidenceAngleMidSwath>{INCIDENCE_0}</incidenceAngleMidSwath>
+<azimuthPixelSpacing>{AZIMUTH_SPACING}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
+<numberOfSamples>{WIDTH}</numberOfSamples><numberOfLines>{HEIGHT}</numberOfLines></imageInformation></imageAnnotation>
+<swathTiming><linesPerBurst>{LINES_PER_BURST}</linesPerBurst><samplesPerBurst>{WIDTH}</samplesPerBurst><burstList count="{BURSTS}">{bursts}</burstList></swathTiming>
+<geolocationGrid><geolocationGridPointList count="{len(points)}">{''.join(points)}</geolocationGridPointList></geolocationGrid>
+</product>
+"""
+
+
+def _image(swath: str, pol: str) -> numpy.ndarray:
+    power = numpy.full((HEIGHT, WIDTH), SEA_POWER if pol == "vv" else SEA_POWER / 16)
+    if swath == "IW1":
+        power[SHIP[0] - 1: SHIP[0] + 2, SHIP[1] - 1: SHIP[1] + 2] = SHIP_POWER if pol == "vv" else SHIP_POWER / 10
+    for burst in range(BURSTS):
+        power[burst * LINES_PER_BURST, :] = 0.0  # a burst's first line is not valid
+    amplitude = numpy.sqrt(power / 2)
+    return (amplitude + 1j * amplitude).astype("complex64")
+
+
+def build(root) -> Path:
+    """Write the SAFE under ``root`` and return its path."""
+    safe = Path(root) / NAME
+    (safe / "measurement").mkdir(parents=True)
+    (safe / "annotation").mkdir()
+    (safe / "preview").mkdir()
+    (safe / "manifest.safe").write_text(_manifest())
+    for number, swath in enumerate(SWATHS):
+        for index, pol in enumerate(POLS):
+            stem = f"s1a-{swath.lower()}-slc-{pol}-20260801t061010-20260801t061037-059999-07aaaa-{number * 2 + index + 1:03d}"
+            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(IW2_COLS if swath == "IW2" else 0))
+            with rasterio.open(
+                safe / "measurement" / f"{stem}.tiff", "w", driver="GTiff", height=HEIGHT, width=WIDTH,
+                count=1, dtype="complex_int16",
+            ) as dst:
+                dst.write(_image(swath, pol)[numpy.newaxis])
+    from PIL import Image
+
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(safe / "preview" / "quick-look.png")
+    return safe

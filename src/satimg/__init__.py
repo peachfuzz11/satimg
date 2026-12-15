@@ -44,6 +44,8 @@ from satimg.products.modis.qkm.modis_qkm import ModisQKM
 from satimg.products.modis.qkm.modis_qkm_connector import ModisQKMConnector
 from satimg.products.nisar.gcov.nisar_gcov import NisarGCOV
 from satimg.products.nisar.gcov.nisar_gcov_connector import NisarGCOVConnector
+from satimg.products.nisar.rslc.nisar_rslc import NisarRSLC
+from satimg.products.nisar.rslc.nisar_rslc_connector import NisarRSLCConnector
 from satimg.products.planet.ortho.planet_ortho import PlanetOrtho
 from satimg.products.planet.ortho.planet_ortho_connector import PlanetOrthoConnector
 from satimg.products.satellogic.l1.satellogic_l1 import SatellogicL1
@@ -53,6 +55,10 @@ from satimg.products.sentinel1.grd.sentinel1_grd_asf_connector import (
     Sentinel1GRDASFConnector,
 )
 from satimg.products.sentinel1.grd.sentinel1_grd_connector import Sentinel1GRDConnector
+from satimg.products.sentinel1.slc.sentinel1_slc import Sentinel1SLC
+from satimg.products.sentinel1.slc.sentinel1_slc_asf_connector import (
+    Sentinel1SLCASFConnector,
+)
 from satimg.products.sentinel2.l1c.sentinel2_l1c import Sentinel2L1C
 from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CConnector
 from satimg.products.sentinel3.olci.sentinel3_olci import Sentinel3OLCI
@@ -87,9 +93,11 @@ __all__ = [
     "LandsatC2L1",
     "ModisQKM",
     "NisarGCOV",
+    "NisarRSLC",
     "PlanetOrtho",
     "SatellogicL1",
     "Sentinel1GRD",
+    "Sentinel1SLC",
     "Sentinel2L1C",
     "Sentinel3OLCI",
     "UmbraGEC",
@@ -116,10 +124,12 @@ __all__ = [
     "LandsatC2L1Connector",
     "ModisQKMConnector",
     "NisarGCOVConnector",
+    "NisarRSLCConnector",
     "PlanetOrthoConnector",
     "SatellogicL1Connector",
     "Sentinel1GRDConnector",
     "Sentinel1GRDASFConnector",
+    "Sentinel1SLCASFConnector",
     "Sentinel2L1CConnector",
     "Sentinel3OLCIConnector",
     "UmbraGECConnector",

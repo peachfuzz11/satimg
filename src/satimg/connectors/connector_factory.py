@@ -14,12 +14,16 @@ from satimg.products.iceye.grd.iceye_grd_connector import IceyeGRDConnector
 from satimg.products.landsat.c2l1.landsat_c2l1_connector import LandsatC2L1Connector
 from satimg.products.modis.qkm.modis_qkm_connector import ModisQKMConnector
 from satimg.products.nisar.gcov.nisar_gcov_connector import NisarGCOVConnector
+from satimg.products.nisar.rslc.nisar_rslc_connector import NisarRSLCConnector
 from satimg.products.planet.ortho.planet_ortho_connector import PlanetOrthoConnector
 from satimg.products.satellogic.l1.satellogic_l1_connector import SatellogicL1Connector
 from satimg.products.sentinel1.grd.sentinel1_grd_asf_connector import (
     Sentinel1GRDASFConnector,
 )
 from satimg.products.sentinel1.grd.sentinel1_grd_connector import Sentinel1GRDConnector
+from satimg.products.sentinel1.slc.sentinel1_slc_asf_connector import (
+    Sentinel1SLCASFConnector,
+)
 from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CConnector
 from satimg.products.sentinel3.olci.sentinel3_olci_connector import (
     Sentinel3OLCIConnector,
@@ -32,10 +36,12 @@ from satimg.products.viirs.dnb.viirs_dnb_connector import ViirsDNBConnector
 _CONNECTORS: dict[str, type[Connector]] = {
     "sentinel-1-grd": Sentinel1GRDConnector,
     "sentinel-1-grd-asf": Sentinel1GRDASFConnector,
+    "sentinel-1-slc-asf": Sentinel1SLCASFConnector,
     "sentinel-2-l1c": Sentinel2L1CConnector,
     "landsat-c2l1": LandsatC2L1Connector,
     "modis-qkm": ModisQKMConnector,
     "nisar-gcov": NisarGCOVConnector,
+    "nisar-rslc": NisarRSLCConnector,
     "sentinel-3-olci-efr": Sentinel3OLCIConnector,
     "viirs-dnb": ViirsDNBConnector,
     "umbra-gec": UmbraGECConnector,

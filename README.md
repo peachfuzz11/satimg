@@ -5,8 +5,8 @@ directory and you get the same interface regardless of sensor: two views on the
 pixels and one clean way to walk them in windows without ever losing track of
 where a window came from.
 
-Supported products: Sentinel-1 GRD (IW / EW), Sentinel-2 L1C, Landsat C2 L1,
-NISAR L2 GCOV, VIIRS Day/Night Band L1B (NOAA-20 / NOAA-21, near-real-time),
+Supported products: Sentinel-1 GRD and SLC (IW / EW), Sentinel-2 L1C, Landsat C2 L1,
+NISAR L2 GCOV and L1 RSLC, VIIRS Day/Night Band L1B (NOAA-20 / NOAA-21, near-real-time),
 MODIS 250 m L1B (Terra and Aqua), Sentinel-3 OLCI EFR, Umbra GEC,
 Capella GEC and ICEYE GRD (metre-scale X-band SAR open data), and Vantor,
 Planet and Satellogic (sub-metre to metre-scale optical open data).
@@ -240,7 +240,8 @@ m.attrs                           # scalar scene-level metadata (mean angles, ..
 | VIIRS DNB | `satellite_zenith`, `satellite_azimuth`, `solar_zenith`, `solar_azimuth`, `lunar_zenith`, `lunar_azimuth` |
 | MODIS (with its M?D03) | `solar_zenith`, `solar_azimuth`, `satellite_zenith`, `satellite_azimuth` |
 | Sentinel-3 OLCI EFR | `solar_zenith`, `solar_azimuth`, `satellite_zenith`, `satellite_azimuth` |
-| NISAR GCOV | `incidence_angle`, `elevation_angle`, `slant_range` (metres), `los_east` / `los_north` / `along_track_east` / `along_track_north` (unit vectors), `ground_track_velocity` (m/s) |
+| Sentinel-1 SLC | as Sentinel-1 GRD, for the swath opened |
+| NISAR GCOV, RSLC | `incidence_angle`, `elevation_angle`, `slant_range` (metres), `los_east` / `los_north` / `along_track_east` / `along_track_north` (unit vectors), `ground_track_velocity` (m/s) |
 
 This is per-pixel geometry (varies across the scene). Per-*band* identity lives
 on `product.raw` instead — the labelled `band` coordinate, plus `wavelength_nm`
@@ -357,6 +358,33 @@ The detection / characterisation models were trained on Sentinel-1; NISAR's
 but L-band at 10-20 m is a different look -- expect to fine-tune before
 trusting them on it. NISAR also images the open ocean only sparsely; coasts,
 straits and sea ice are where its coverage is.
+
+An **RSLC** (`NISAR_L1_*_RSLC_*.h5`, `NisarRSLC`) is the single-look complex
+image in radar geometry: `raw` is one `complex64` band per polarisation
+(`HH`, `HV`, ...), azimuth down the image and slant range across it, with a
+transformer fitted to the product's geolocation cube at sea level. `visual`,
+`metadata` and the moving-target correction work as for GCOV.
+
+## Sentinel-1 SLC
+
+A SLC holds three (IW) or five (EW) subswaths, each its own image in slant
+range -- they overlap and share no grid until deburst and merged -- so a
+`Sentinel1SLC` is one subswath, the first by default:
+
+```python
+product = satimg.open("S1A_IW_SLC__1SDV_..._1234.SAFE")        # IW1
+product.swaths                                                # ['IW1', 'IW2', 'IW3']
+product = satimg.Sentinel1SLC(open_source(path), swath="IW2")  # satimg.source.source_factory
+product.raw.band.values                                       # ['VV', 'VH'], complex64
+```
+
+Each swath is stacked from bursts (`metadata.attrs["lines_per_burst"]`,
+`["burst_count"]`) and `raw` leaves the product's zero edge samples as they
+are. `footprint` is the whole product's. Geolocation, metadata and the
+moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
+corrected for slant range (`dz * cos(incidence)`) rather than ground range.
+`get_connector("sentinel-1-slc-asf")` searches and downloads IW SLC from the
+ASF DAAC (a scene is several GB).
 
 ## Umbra, Capella and ICEYE
 
@@ -634,7 +662,7 @@ satimg.scene_key("S1A_IW_GRDH_1SDV_20210102T224803_20210102T224828_035965_04368F
 It takes a search item id, a folder or zip name, or a path. Names of other
 products are returned as they are.
 
-`get_connector("nisar-gcov")` searches the ASF DAAC; its `download` writes the
+`get_connector("nisar-gcov")` (and `"nisar-rslc"`) searches the ASF DAAC; its `download` writes the
 granule's own `.h5` rather than a zip. Every other `download` gives you a zip
 archive — see
 [Opening a product](#opening-a-product) for reading its metadata straight

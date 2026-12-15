@@ -56,7 +56,7 @@ def _look(product, rowcol):
 def test_every_sar_product_has_the_same_interface():
     sar_products = [cls for cls in vars(satimg).values() if isinstance(cls, type) and issubclass(cls, SARProduct)]
     assert {cls.__name__ for cls in sar_products} == {
-        "SARProduct", "Sentinel1GRD", "NisarGCOV", "UmbraGEC", "CapellaGEC", "IceyeGRD"
+        "SARProduct", "Sentinel1GRD", "Sentinel1SLC", "NisarGCOV", "NisarRSLC", "UmbraGEC", "CapellaGEC", "IceyeGRD"
     }
     for cls in sar_products:
         for name in INTERFACE:

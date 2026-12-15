@@ -1,0 +1,205 @@
+import json
+import zipfile
+
+import numpy
+import pytest
+
+import satimg
+from satimg.connectors.connector_factory import get_connector
+from satimg.geoid import geoid_height
+from satimg.products.sentinel1.grd.sentinel1_grd import Sentinel1GRD
+from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
+from satimg.products.sentinel1.slc.sentinel1_slc import Sentinel1SLC
+from satimg.products.sentinel1.slc.sentinel1_slc_asf_connector import Sentinel1SLCASFConnector
+from satimg.registry import resolve, scene_key
+from satimg.source.source_factory import open_source
+from tests import sentinel1_slc_fixture as fx
+
+SPEED = 7.5  # m/s
+
+
+@pytest.fixture(scope="module")
+def safe(tmp_path_factory):
+    return fx.build(tmp_path_factory.mktemp("s1slc"))
+
+
+@pytest.fixture(scope="module")
+def product(safe):
+    with satimg.open(str(safe)) as p:
+        yield p
+
+
+@pytest.mark.parametrize("name", [
+    fx.NAME,
+    "S1B_IW_SLC__1SSH_20200407T185759_20200407T185826_021042_027EAA_ABCD.SAFE",
+    "S1C_EW_SLC__1SDH_20250101T000000_20250101T000100_000001_000001_0000.SAFE",
+])
+def test_resolves(name):
+    assert resolve(name) is Sentinel1SLC
+
+
+def test_a_grd_is_not_a_slc():
+    assert resolve("S1A_IW_GRDH_1SDV_20210102T224803_20210102T224828_035965_04368F_4953_COG.SAFE") is Sentinel1GRD
+
+
+def test_scene_key_ignores_the_unique_id():
+    assert scene_key(fx.NAME) == "S1A_IW_SLC__1SDV_20260801T061010_20260801T061037_059999_07AAAA"
+    assert scene_key(fx.NAME.replace("1234", "ABCD") + ".zip") == scene_key(fx.NAME)
+
+
+# -- parsing ------------------------------------------------------------------
+def test_swath_files_pair_each_measurement_with_its_annotation(safe):
+    files = parsing.swath_files(open_source(str(safe)))
+    assert list(files) == ["IW1", "IW2"]
+    assert list(files["IW1"]) == ["vv", "vh"]
+    for pol in files["IW2"].values():
+        assert pol["measurement"].startswith("measurement/s1a-iw2-slc-") and pol["measurement"].endswith(".tiff")
+        assert pol["annotation"].startswith("annotation/s1a-iw2-slc-") and pol["annotation"].endswith(".xml")
+
+
+def test_a_safe_without_slc_swaths_is_refused(tmp_path):
+    (tmp_path / "measurement").mkdir()
+    (tmp_path / "annotation").mkdir()
+    with pytest.raises(FileNotFoundError):
+        parsing.swath_files(open_source(str(tmp_path)))
+
+
+# -- product ------------------------------------------------------------------
+def test_opens_the_first_swath(product):
+    assert isinstance(product, Sentinel1SLC)
+    assert (product.swath, product.swaths, product.mode) == ("IW1", ["IW1", "IW2"], "IW")
+    assert product.shape == (2, fx.HEIGHT, fx.WIDTH)
+    assert list(product.raw.band.values) == ["VV", "VH"]
+    assert product.timestamp.isoformat() == "2026-08-01T06:10:23.500000"
+    attrs = product.metadata.attrs
+    assert (attrs["swath"], attrs["lines_per_burst"], attrs["burst_count"]) == ("IW1", fx.LINES_PER_BURST, fx.BURSTS)
+    assert attrs["pass"] == "Ascending"
+
+
+def test_picks_a_swath(safe):
+    with Sentinel1SLC(open_source(str(safe)), swath="iw2") as p:
+        assert p.swath == "IW2"
+        # IW2's own image: no ship in it
+        assert abs(p.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
+    with pytest.raises(ValueError, match="IW3"):
+        Sentinel1SLC(open_source(str(safe)), swath="IW3")
+
+
+def test_raw_is_the_complex_image(product):
+    assert product.dtype == numpy.complex64
+    vv = product.raw.sel(band="VV").values
+    assert abs(vv[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+    assert abs(vv[10, 10]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
+    assert numpy.angle(vv[fx.SHIP]) == pytest.approx(numpy.pi / 4, abs=1e-2)  # the phase survives
+    assert (vv[fx.LINES_PER_BURST] == 0).all()  # a burst's first line
+    assert abs(product.raw.sel(band="VH").values[10, 10]) ** 2 == pytest.approx(fx.SEA_POWER / 16, rel=1e-2)
+
+
+def test_visual_ship_bright_sea_dark_invalid_black(product):
+    v = product.visual.values[0]
+    assert product.visual.dtype == numpy.uint8
+    assert v[fx.SHIP] > 240
+    assert v[10, 10] < 100
+    assert (v[fx.LINES_PER_BURST] == 0).all()
+
+
+def test_patches_carry_the_ship(product):
+    patch = next(p for p in product.patches_at([(fx.SHIP[1], fx.SHIP[0])], 32))
+    assert patch.visual.values[0, 16, 16] > 240
+    assert patch.raw.dtype == numpy.complex64
+
+
+def test_thumbnail_is_greyscale_preview(product):
+    assert product.thumbnail().mode == "L"
+
+
+def test_zip_native(safe, tmp_path):
+    archive = tmp_path / (fx.NAME[:-5] + ".zip")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
+        for f in sorted(safe.rglob("*")):
+            z.write(f, f"{fx.NAME}/{f.relative_to(safe)}")
+    with satimg.open(str(archive)) as p:
+        assert isinstance(p, Sentinel1SLC)
+        assert abs(p.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+
+
+# -- geometry ------------------------------------------------------------------
+def test_metadata_is_the_geolocation_grid(product):
+    m = product.metadata
+    assert set(m.fields) == {"incidence_angle", "elevation_angle", "slant_range_time", "height"}
+    assert m.incidence_angle.at((0, 0)) == pytest.approx(fx.INCIDENCE_0)
+    assert m.incidence_angle.at((0, 119)) == pytest.approx(fx.INCIDENCE_0 + 1.19)
+
+
+def test_the_default_transformer_is_the_grid_moved_by_slant_range_layover(product):
+    # a ship on the geoid sits dz * cos(incidence) of slant range nearer than the grid's own point
+    terrain, default = product.terrain_transformer._gcps, product.transformer._gcps
+    assert len(terrain) == len(fx.NODE_ROWS) * len(fx.NODE_COLS)
+    for g, m in zip(terrain, default, strict=True):
+        inc = numpy.radians(fx.INCIDENCE_0 + 0.01 * g.col)
+        shift = (0.0 - float(geoid_height(g.y, g.x))) * numpy.cos(inc) / fx.RANGE_SPACING
+        assert m.row == g.row and m.col == pytest.approx(g.col + shift, abs=1e-6)
+
+
+@pytest.fixture(scope="module")
+def centre(product):
+    return tuple(product.transformer.latlon_to_rowcol(fx.TARGET)[0])
+
+
+def test_heading_to_los_follows_the_right_look(product, centre):
+    assert product.heading_to_los(centre, fx.LOOK) == pytest.approx(0.0, abs=0.1)
+    assert abs(product.heading_to_los(centre, fx.PLATFORM_HEADING)) == pytest.approx(90.0, abs=0.1)
+
+
+def test_closing_target_shifts_forward_by_the_textbook_amount(product, centre):
+    towards_satellite = (fx.LOOK + 180) % 360
+    shift = product.doppler_azimuth_shift_m(centre, SPEED, towards_satellite)
+    expected = SPEED * numpy.sin(numpy.deg2rad(fx.INCIDENCE_0)) * fx.SLANT_RANGE_0 / orbit_speed()
+    assert shift == pytest.approx(expected, rel=2e-2)
+    assert product.doppler_azimuth_shift_m(centre, SPEED, fx.LOOK) == pytest.approx(-expected, rel=2e-2)
+
+
+def orbit_speed() -> float:
+    from tests import orbit_fixture
+
+    return orbit_fixture.SPEED
+
+
+def test_correct_position_undoes_the_shift(product, centre):
+    towards_satellite = (fx.LOOK + 180) % 360
+    true_lat, true_lon = product.transformer.rowcol_to_latlon(centre)[0]
+    shift = product.doppler_pixel_shift(centre, SPEED, towards_satellite)
+    seen_lat, seen_lon = product.transformer.rowcol_to_latlon(numpy.add(centre, shift))[0]
+    lat, lon = product.correct_position(seen_lat, seen_lon, SPEED, towards_satellite)
+    assert (lat, lon) == pytest.approx((true_lat, true_lon), abs=1e-5)
+
+
+def test_stored_geometry_keeps_the_sar_methods(product, centre):
+    stored = satimg.SAROrbitGeometry.from_dict(json.loads(json.dumps(product.geometry.to_dict())))
+    assert (stored.height, stored.width) == (fx.HEIGHT, fx.WIDTH)
+    assert stored.doppler_azimuth_shift_m(centre, SPEED, 10.0) == pytest.approx(
+        product.doppler_azimuth_shift_m(centre, SPEED, 10.0)
+    )
+
+
+# -- connector ----------------------------------------------------------------
+def test_connector_searches_asf_for_iw_slc(monkeypatch):
+    from satimg.connectors import asf_connector
+
+    seen = {}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"features": [{"properties": {"sceneName": "S1B_X", "url": "https://asf/S1B_X.zip"}}]}
+
+    monkeypatch.setattr(asf_connector.requests, "get", lambda url, params, timeout: seen.update(params=params) or Reply())
+    connector = get_connector("sentinel-1-slc-asf")
+    assert isinstance(connector, Sentinel1SLCASFConnector)
+    items = connector.search(ids=["S1B_X"], platform="S1B")
+    assert (seen["params"]["dataset"], seen["params"]["processingLevel"], seen["params"]["beamMode"]) == (
+        "SENTINEL-1", "SLC", "IW",
+    )
+    assert items[0]["assets"]["data"]["href"] == "https://asf/S1B_X.zip"

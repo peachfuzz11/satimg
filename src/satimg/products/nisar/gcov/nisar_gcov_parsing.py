@@ -156,12 +156,11 @@ def read_grid(h5) -> dict:
     }
 
 
-def _subsample(n: int) -> numpy.ndarray:
-    """At most :data:`MAX_CUBE_NODES` evenly spread indices into ``n``, both
-    ends kept."""
-    if n <= MAX_CUBE_NODES:
+def _subsample(n: int, most: int = MAX_CUBE_NODES) -> numpy.ndarray:
+    """At most ``most`` evenly spread indices into ``n``, both ends kept."""
+    if n <= most:
         return numpy.arange(n)
-    return numpy.unique(numpy.linspace(0, n - 1, MAX_CUBE_NODES).round().astype(int))
+    return numpy.unique(numpy.linspace(0, n - 1, most).round().astype(int))
 
 
 def _at_sea_level(cube: numpy.ndarray, heights: numpy.ndarray) -> numpy.ndarray:
@@ -205,11 +204,12 @@ def read_radar_grid(h5, transform: Affine) -> dict:
     return out
 
 
-def orbit(h5, epoch: datetime.datetime) -> dict:
+def orbit(h5, epoch: datetime.datetime, path: str = ORBIT) -> dict:
     """The sensor orbit as
     :class:`~satimg.sar_orbit_geometry.SAROrbitGeometry` reads it: the
-    product's orbit state vectors (Earth-fixed), timed from ``epoch``."""
-    group = h5[ORBIT]
+    product's orbit state vectors (Earth-fixed, ``path`` the group holding
+    them), timed from ``epoch``."""
+    group = h5[path]
     times = group["time"]
     offset = (_epoch(_str(times.attrs["units"])) - epoch).total_seconds()
     return {
