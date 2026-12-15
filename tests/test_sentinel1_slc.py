@@ -128,7 +128,7 @@ def test_metadata_is_the_geolocation_grid(product):
     m = product.metadata
     assert set(m.fields) == {"incidence_angle", "elevation_angle", "slant_range_time", "height"}
     assert m.incidence_angle.at((0, 0)) == pytest.approx(fx.INCIDENCE_0)
-    assert m.incidence_angle.at((0, 119)) == pytest.approx(fx.INCIDENCE_0 + 1.19)
+    assert m.incidence_angle.at((0, fx.WIDTH - 1)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * (fx.WIDTH - 1))
 
 
 def test_the_default_transformer_is_the_grid_moved_by_slant_range_layover(product):
@@ -211,3 +211,28 @@ def test_cdse_connector_asks_for_iw_slc():
     connector = get_connector("sentinel-1-slc")
     assert isinstance(connector, Sentinel1SLCConnector)
     assert (connector.collection, connector.product_type) == ("sentinel-1-slc", "IW_SLC__1S")
+
+
+# -- native frame (as for the GRD): rows run along the platform heading, samples along the look ---------
+def _angle_diff(a, b):
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
+def test_heading_in_image_follows_the_swath_frame(product, centre):
+    # an angle in pixel space: the 1.1 degrees of UTM grid convergence at the fixture's longitude show up
+    # as ~4 degrees, as a pixel is 14 m along the track and ~4 m across it (a GRD's are square)
+    platform = product.metadata.attrs["platform_heading"] % 360.0
+    for offset, image in ((0.0, 180.0), (180.0, 0.0), (90.0, 90.0), (-90.0, 270.0)):
+        got = product.heading_in_image(centre, (platform + offset) % 360.0)
+        assert _angle_diff(got, image) == pytest.approx(0.0, abs=5.0)
+    for heading in (0.0, 73.0, 190.0, 300.0):
+        image = product.heading_in_image(centre, heading)
+        assert _angle_diff(product.heading_from_image(centre, image), heading) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_the_doppler_shift_runs_along_the_rows(product, centre):
+    towards_satellite = (fx.LOOK + 180) % 360
+    d_row, d_col = product.doppler_pixel_shift(centre, SPEED, towards_satellite)
+    spacing = product.metadata.attrs["azimuth_pixel_spacing"]
+    assert d_row > 0 and abs(d_col) < 0.1 * d_row  # a closing target, later in azimuth time (the same anisotropy)
+    assert d_row == pytest.approx(product.doppler_azimuth_shift_m(centre, SPEED, towards_satellite) / spacing, rel=0.05)

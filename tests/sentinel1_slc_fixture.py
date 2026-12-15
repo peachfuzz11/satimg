@@ -1,5 +1,5 @@
 """A small synthetic Sentinel-1 IW SLC ``.SAFE``: two subswaths (IW1, IW2),
-VV and VH each, three bursts of 30 lines, 120 samples. An ascending,
+VV and VH each, three bursts of 300 lines, 1024 samples. An ascending,
 right-looking scene off Lofoten; sea everywhere, one bright 'ship' in IW1 at
 :data:`SHIP`, and a zero (no-data) strip at the head of every burst's first
 samples. Real products are gigabytes; the tests build their own."""
@@ -19,13 +19,13 @@ NAME = "S1A_IW_SLC__1SDV_20260801T061010_20260801T061037_059999_07AAAA_1234.SAFE
 SWATHS = ("IW1", "IW2")
 POLS = ("vv", "vh")
 
-LINES_PER_BURST, BURSTS, WIDTH = 30, 3, 120
+LINES_PER_BURST, BURSTS, WIDTH = 300, 3, 1024
 HEIGHT = LINES_PER_BURST * BURSTS
 RANGE_SPACING, AZIMUTH_SPACING = 2.3, 14.1
 START = datetime.datetime(2026, 8, 1, 6, 10, 10)
 STOP = datetime.datetime(2026, 8, 1, 6, 10, 37)
 #: (row, col) of the bright target in IW1
-SHIP = (45, 60)
+SHIP = (450, 512)
 SEA_POWER, SHIP_POWER = 32.0, 90_000.0  # DN squared
 
 EPSG = 32633
@@ -36,12 +36,22 @@ PLATFORM_HEADING = 348.0
 LOOK = (PLATFORM_HEADING + 90.0) % 360  # right-looking
 INCIDENCE_0, SLANT_RANGE_0 = 35.0, 850_000.0
 ORBIT_OFFSET = 13.5  # seconds from the scene's start to its centre
-NODE_ROWS, NODE_COLS = (0, 30, 60, 89), (0, 40, 80, 119)
+NODE_ROWS, NODE_COLS = (0, 300, 600, 899), (0, 340, 680, 1023)
 LIGHT_SPEED = 299_792_458.0
 #: swath IW2 sits this many samples further out in range
-IW2_COLS = 120
+IW2_COLS = 1024
 
-CENTRE_UTM = (X0 + DX_PER_COL * (WIDTH - 1) / 2, Y0 + DY_PER_ROW * (HEIGHT - 1) / 2)
+_ALONG = numpy.array([numpy.sin(numpy.deg2rad(PLATFORM_HEADING)), numpy.cos(numpy.deg2rad(PLATFORM_HEADING))])
+_ACROSS = numpy.array([numpy.sin(numpy.deg2rad(LOOK)), numpy.cos(numpy.deg2rad(LOOK))])
+
+
+def utm(row, col):
+    """The UTM position of line ``row``, sample ``col`` of IW1: rows run along
+    the platform's heading, samples along the look direction."""
+    return tuple(numpy.array([X0, Y0]) + row * DY_PER_ROW * _ALONG + col * DX_PER_COL * _ACROSS)
+
+
+CENTRE_UTM = utm((HEIGHT - 1) / 2, (WIDTH - 1) / 2)
 TARGET = tuple(reversed(Transformer.from_crs(EPSG, 4326, always_xy=True).transform(*CENTRE_UTM)))
 
 
@@ -51,7 +61,7 @@ def _time(offset: float) -> str:
 
 def _manifest() -> str:
     to_latlon = Transformer.from_crs(EPSG, 4326, always_xy=True)
-    corners = [(X0, Y0), (X0 + DX_PER_COL * WIDTH, Y0), (X0 + DX_PER_COL * WIDTH, Y0 + DY_PER_ROW * HEIGHT), (X0, Y0 + DY_PER_ROW * HEIGHT)]
+    corners = [utm(0, 0), utm(0, WIDTH), utm(HEIGHT, WIDTH), utm(HEIGHT, 0)]
     coords = " ".join(f"{lat:.6f},{lon:.6f}" for lon, lat in (to_latlon.transform(x, y) for x, y in corners))
     return f"""<?xml version="1.0"?>
 <xfdu:XFDU xmlns:xfdu="urn:ccsds:schema:xfdu:1" xmlns:safe="http://www.esa.int/safe/sentinel-1.0" xmlns:gml="http://www.opengis.net/gml">
@@ -70,7 +80,7 @@ def _annotation(col_offset: int) -> str:
     points = []
     for row in NODE_ROWS:
         for col in NODE_COLS:
-            lon, lat = to_latlon.transform(X0 + DX_PER_COL * (col + col_offset), Y0 + DY_PER_ROW * row)
+            lon, lat = to_latlon.transform(*utm(row, col + col_offset))
             slant_time = 2 * (SLANT_RANGE_0 + RANGE_SPACING * (col + col_offset)) / LIGHT_SPEED
             points.append(
                 f"<geolocationGridPoint><azimuthTime>{_time(row * 0.0)}</azimuthTime><slantRangeTime>{slant_time}</slantRangeTime>"

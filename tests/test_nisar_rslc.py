@@ -54,7 +54,7 @@ def test_opens_a_bare_h5(product):
     assert (attrs["look_direction"], attrs["pass"]) == ("left", "descending")
     assert attrs["slant_range_spacing"] == fx.RANGE_STEP
     assert attrs["zero_doppler_time_spacing"] == fx.TIME_STEP
-    assert product.bounds() == pytest.approx((14.8, 68.47, 14.95, 68.55))
+    assert product.bounds() == pytest.approx(fx.BOUNDS)
 
 
 def test_opens_an_h5_saved_without_its_extension(h5_path, tmp_path):
@@ -128,7 +128,7 @@ def test_transformer_passes_through_the_geolocation_cube(product):
     gcps = product.transformer._gcps
     assert len(gcps) == len(fx.CUBE_ROWS) * len(fx.CUBE_COLS)
     for g in gcps[:: len(gcps) // 12]:
-        lon, lat = to_latlon.transform(fx.X0 + fx.DX_PER_COL * g.col, fx.Y0 + fx.DY_PER_ROW * g.row)
+        lon, lat = to_latlon.transform(*fx.utm(g.row, g.col))
         assert (g.x, g.y) == pytest.approx((lon, lat), abs=1e-9)
         assert product.transformer.latlon_to_rowcol((lat, lon))[0] == pytest.approx((g.row, g.col), abs=1e-3)
 
@@ -204,3 +204,22 @@ def test_connector_searches_asf_for_rslc(monkeypatch):
     items = connector.search()
     assert (seen["params"]["dataset"], seen["params"]["processingLevel"]) == ("NISAR", "RSLC")
     assert items[0]["assets"]["data"]["href"] == "https://asf/x.h5"
+
+
+# -- native frame: rows run along the platform heading, samples along the (left) look ---------------
+def _angle_diff(a, b):
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
+def test_heading_in_image_follows_the_radar_frame(product, centre):
+    for offset, image in ((0.0, 180.0), (180.0, 0.0), (-90.0, 90.0), (90.0, 270.0)):
+        got = product.heading_in_image(centre, (fx.PLATFORM_HEADING + offset) % 360.0)
+        assert _angle_diff(got, image) == pytest.approx(0.0, abs=1.5)  # (UTM convergence)
+    for heading in (0.0, 73.0, 190.0, 300.0):
+        image = product.heading_in_image(centre, heading)
+        assert _angle_diff(product.heading_from_image(centre, image), heading) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_the_doppler_shift_runs_along_the_rows(product, centre):
+    d_row, d_col = product.doppler_pixel_shift(centre, SPEED, (fx.LOOK + 180) % 360)
+    assert d_row > 0 and abs(d_col) < 0.05 * d_row  # a closing target, later in azimuth time
