@@ -362,7 +362,8 @@ straits and sea ice are where its coverage is.
 An **RSLC** (`NISAR_L1_*_RSLC_*.h5`, `NisarRSLC`) is the single-look complex
 image in radar geometry: `raw` is one `complex64` band per polarisation
 (`HH`, `HV`, ...), azimuth down the image and slant range across it, with a
-transformer fitted to the product's geolocation cube at sea level. `visual`,
+transformer fitted to the product's geolocation cube at the geoid (where a ship floats, tens
+of metres above the ellipsoid; ~44 m of ground range over Denmark). `visual`,
 `metadata` and the moving-target correction work as for GCOV.
 
 ## Sentinel-1 SLC

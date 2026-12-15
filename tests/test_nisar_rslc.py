@@ -6,6 +6,7 @@ import pytest
 
 import satimg
 from satimg.connectors.connector_factory import get_connector
+from satimg.geoid import geoid_height
 from satimg.products.nisar.rslc.nisar_rslc import NisarRSLC
 from satimg.products.nisar.rslc.nisar_rslc_connector import NisarRSLCConnector
 from satimg.readers.thumbnail import THUMBNAIL_SIZE
@@ -93,7 +94,7 @@ def test_patches_carry_the_ship(product):
     patch = next(p for p in product.patches_at([(fx.SHIP[1], fx.SHIP[0])], 64))
     assert patch.visual.values[0, 32, 32] > 240
     assert patch.raw.dtype == numpy.complex64
-    assert patch.meta.sample()["incidence_angle"] == pytest.approx(fx.INCIDENCE_0, abs=1e-3)
+    assert patch.meta.sample()["incidence_angle"] == pytest.approx(_incidence_on_the_geoid(), abs=5e-3)
 
 
 def test_thumbnail(product):
@@ -119,16 +120,39 @@ def test_a_granule_with_only_frequency_b_reads_that(tmp_path):
         assert abs(p.raw.sel(band="HH").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-5)
 
 
+def _incidence_on_the_geoid() -> float:
+    # the fixture's incidence falls 0.001 degrees per metre of height
+    return fx.INCIDENCE_0 - 0.001 * float(geoid_height(*fx.TARGET))
+
+
+def test_the_cube_is_read_at_the_geoid_not_the_ellipsoid(product):
+    # a ship floats on the geoid; the fixture's sea is ~40 m above the ellipsoid, where the cube's values differ
+    sea = float(geoid_height(*fx.TARGET))
+    assert abs(sea) > 20
+    assert product.metadata.incidence_angle.at((fx.HEIGHT / 2, fx.WIDTH / 2)) != pytest.approx(fx.INCIDENCE_0, abs=0.01)
+    # and its nodes are where a target `sea` metres up appears: the cube's own coordinates at that height
+    from pyproj import Transformer
+
+    g = product.transformer._gcps[len(product.transformer._gcps) // 2]
+    x, y = fx.utm(g.row, g.col)
+    lon, lat = Transformer.from_crs(fx.EPSG, 4326, always_xy=True).transform(x + 0.1 * float(geoid_height(g.y, g.x)), y)
+    assert (g.x, g.y) == pytest.approx((lon, lat), abs=1e-9)
+    ellipsoid = Transformer.from_crs(fx.EPSG, 4326, always_xy=True).transform(x, y)
+    assert abs(g.x - ellipsoid[0]) > 1e-6  # not the ellipsoid's
+
+
 # -- geometry ------------------------------------------------------------------
 def test_transformer_passes_through_the_geolocation_cube(product):
-    # a node at line / sample (row, col) is at the cube's UTM position, at sea level
+    # a node at line / sample (row, col) is at the cube's UTM position, at the geoid height there
+    # (the fixture's coordinates move 0.1 m per metre of height)
     from pyproj import Transformer
 
     to_latlon = Transformer.from_crs(fx.EPSG, 4326, always_xy=True)
     gcps = product.transformer._gcps
     assert len(gcps) == len(fx.CUBE_ROWS) * len(fx.CUBE_COLS)
     for g in gcps[:: len(gcps) // 12]:
-        lon, lat = to_latlon.transform(*fx.utm(g.row, g.col))
+        x, y = fx.utm(g.row, g.col)
+        lon, lat = to_latlon.transform(x + 0.1 * float(geoid_height(g.y, g.x)), y)
         assert (g.x, g.y) == pytest.approx((lon, lat), abs=1e-9)
         assert product.transformer.latlon_to_rowcol((lat, lon))[0] == pytest.approx((g.row, g.col), abs=1e-3)
 
@@ -137,7 +161,7 @@ def test_metadata_is_the_cube_at_sea_level(product):
     m = product.metadata
     assert set(m.fields) >= {"incidence_angle", "slant_range", "los_east", "along_track_north", "ground_track_velocity"}
     centre = (fx.HEIGHT / 2, fx.WIDTH / 2)
-    assert m.incidence_angle.at(centre) == pytest.approx(fx.INCIDENCE_0, abs=1e-4)
+    assert m.incidence_angle.at(centre) == pytest.approx(_incidence_on_the_geoid(), abs=5e-3)
     assert m.slant_range.at(centre) == pytest.approx(fx.RANGE_0 + fx.RANGE_STEP * fx.WIDTH / 2, abs=fx.RANGE_STEP)
     assert m.slant_range.at((10, 0)) == pytest.approx(fx.RANGE_0, abs=1e-6)
     assert m.ground_track_velocity.at(centre) == pytest.approx(6_900.0)
