@@ -59,9 +59,11 @@ class NisarRSLC(SARProduct):
         self._timestamp = epoch
         self._footprint = ident["footprint"]
         self._pols = swath["pols"]
+        self._grid = swath["grid"]
         attrs = {
             **ident["attrs"],
             "polarisations": list(self._pols),
+            "frequency": swath["frequency"],
             "slant_range_spacing": swath["range_step"],
             "zero_doppler_time_spacing": swath["time_step"],
             "orbit": orbit,
@@ -79,7 +81,7 @@ class NisarRSLC(SARProduct):
         shape = (self.height, self.width)
         points = gcps(self.transformer, shape)
         return [
-            vrt(parsing.gdal_path(self._source, self._h5, f"{parsing.GRID}/{pol}"), shape, gcps=points, dtype="CFloat32")
+            vrt(parsing.gdal_path(self._source, self._h5, f"{self._grid}/{pol}"), shape, gcps=points, dtype="CFloat32")
             for pol in self._pols
         ]
 

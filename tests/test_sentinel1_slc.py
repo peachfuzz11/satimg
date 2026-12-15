@@ -203,3 +203,11 @@ def test_connector_searches_asf_for_iw_slc(monkeypatch):
         "SENTINEL-1", "SLC", "IW",
     )
     assert items[0]["assets"]["data"]["href"] == "https://asf/S1B_X.zip"
+
+
+def test_cdse_connector_asks_for_iw_slc():
+    from satimg.products.sentinel1.slc.sentinel1_slc_connector import Sentinel1SLCConnector
+
+    connector = get_connector("sentinel-1-slc")
+    assert isinstance(connector, Sentinel1SLCConnector)
+    assert (connector.collection, connector.product_type) == ("sentinel-1-slc", "IW_SLC__1S")

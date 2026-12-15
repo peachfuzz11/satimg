@@ -34,7 +34,8 @@ from satimg.transform.gcp_transformer import GCPTransformer
 
 RSLC = f"{gcov.ROOT}/RSLC"
 SWATHS = f"{RSLC}/swaths"
-GRID = f"{SWATHS}/frequencyA"
+#: frequency A is the main band; a granule may hold only B (a lower-bandwidth mode)
+FREQUENCIES = ("frequencyA", "frequencyB")
 GEOLOCATION = f"{RSLC}/metadata/geolocationGrid"
 ORBIT = f"{RSLC}/metadata/orbit"
 
@@ -54,11 +55,15 @@ def _seconds(dataset, epoch: datetime.datetime) -> numpy.ndarray:
 
 
 def read_swath(h5, epoch: datetime.datetime) -> dict:
-    """The frequency-A swath: the polarisations it holds, its shape (azimuth
+    """The swath of frequency A (B if the granule holds only that): ``grid``
+    its HDF5 group, the polarisations it holds, its shape (azimuth
     lines, range samples) and the zero-Doppler time of line 0 (seconds from
     ``epoch``), the slant range of sample 0 (metres) and the steps between
     lines and samples."""
-    grid = h5[GRID]
+    frequency = next((f for f in FREQUENCIES if f in h5[SWATHS]), None)
+    if frequency is None:
+        raise ValueError("RSLC holds neither frequencyA nor frequencyB")
+    grid = h5[f"{SWATHS}/{frequency}"]
     pols = [p for p in POLARISATIONS if p in grid]
     if not pols:
         raise ValueError("RSLC frequencyA holds no polarisation layer")
@@ -66,6 +71,8 @@ def read_swath(h5, epoch: datetime.datetime) -> dict:
     times = _seconds(h5[f"{SWATHS}/zeroDopplerTime"], epoch)
     ranges = numpy.asarray(grid["slantRange"][()], dtype=float)
     return {
+        "grid": f"{SWATHS}/{frequency}",
+        "frequency": frequency[-1],
         "pols": pols,
         "shape": shape,
         "time0": float(times[0]),

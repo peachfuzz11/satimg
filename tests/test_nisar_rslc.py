@@ -109,6 +109,16 @@ def test_zip_native(h5_path, tmp_path):
         assert abs(p.raw.sel(band="HH").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-5)
 
 
+def test_a_granule_with_only_frequency_b_reads_that(tmp_path):
+    # real low-bandwidth granules (NASV) hold no frequency A
+    path = tmp_path / fx.NAME
+    fx.build(path, frequency="frequencyB")
+    with satimg.open(str(path)) as p:
+        assert p.shape == (2, fx.HEIGHT, fx.WIDTH)
+        assert p.metadata.attrs["frequency"] == "B"
+        assert abs(p.raw.sel(band="HH").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-5)
+
+
 # -- geometry ------------------------------------------------------------------
 def test_transformer_passes_through_the_geolocation_cube(product):
     # a node at line / sample (row, col) is at the cube's UTM position, at sea level

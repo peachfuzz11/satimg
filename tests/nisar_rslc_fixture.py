@@ -61,7 +61,7 @@ def _complex(power: numpy.ndarray) -> numpy.ndarray:
     return out
 
 
-def build(path) -> None:
+def build(path, frequency: str = "frequencyA") -> None:
     import h5py
 
     hh = numpy.full((HEIGHT, WIDTH), SEA_POWER, dtype="float32")
@@ -88,7 +88,7 @@ def build(path) -> None:
         swaths["zeroDopplerTime"] = 7.0 + TIME_STEP * numpy.arange(HEIGHT)
         swaths["zeroDopplerTime"].attrs["units"] = _s("seconds since 2026-08-01T06:10:10")
         swaths["zeroDopplerTimeSpacing"] = TIME_STEP
-        grid = swaths.create_group("frequencyA")
+        grid = swaths.create_group(frequency)
         grid["slantRange"] = RANGE_0 + RANGE_STEP * numpy.arange(WIDTH)
         grid["slantRangeSpacing"] = RANGE_STEP
         grid["listOfPolarizations"] = numpy.array([b"HH", b"HV"])

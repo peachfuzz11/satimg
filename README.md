@@ -383,8 +383,9 @@ Each swath is stacked from bursts (`metadata.attrs["lines_per_burst"]`,
 are. `footprint` is the whole product's. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
-`get_connector("sentinel-1-slc-asf")` searches and downloads IW SLC from the
-ASF DAAC (a scene is several GB).
+`get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to
+download) and `get_connector("sentinel-1-slc-asf")` (ASF DAAC, Earthdata
+login) search and download IW SLC; a scene is several GB.
 
 ## Umbra, Capella and ICEYE
 

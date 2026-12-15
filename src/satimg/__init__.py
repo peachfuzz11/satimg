@@ -56,6 +56,7 @@ from satimg.products.sentinel1.grd.sentinel1_grd_asf_connector import (
 )
 from satimg.products.sentinel1.grd.sentinel1_grd_connector import Sentinel1GRDConnector
 from satimg.products.sentinel1.slc.sentinel1_slc import Sentinel1SLC
+from satimg.products.sentinel1.slc.sentinel1_slc_connector import Sentinel1SLCConnector
 from satimg.products.sentinel1.slc.sentinel1_slc_asf_connector import (
     Sentinel1SLCASFConnector,
 )
@@ -129,6 +130,7 @@ __all__ = [
     "SatellogicL1Connector",
     "Sentinel1GRDConnector",
     "Sentinel1GRDASFConnector",
+    "Sentinel1SLCConnector",
     "Sentinel1SLCASFConnector",
     "Sentinel2L1CConnector",
     "Sentinel3OLCIConnector",
