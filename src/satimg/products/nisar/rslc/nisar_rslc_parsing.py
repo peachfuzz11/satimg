@@ -29,6 +29,7 @@ from satimg.products.nisar.gcov.nisar_gcov_parsing import (  # noqa: F401  (shar
     gdal_path,
     orbit,
     read_identification,
+    scene_key,
 )
 from satimg.transform.gcp_transformer import GCPTransformer
 

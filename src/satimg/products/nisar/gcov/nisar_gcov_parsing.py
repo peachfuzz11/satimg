@@ -54,6 +54,18 @@ PLANE_FIELDS = {
 MAX_CUBE_NODES = 128
 
 
+#: ``NISAR_L2_PR_GCOV_<cycle>_<track>_<A|D>_<frame>_<mode>_<pols>_A_<start>_<stop>_<CRID>_<...>_<counter>[.h5]``
+_SCENE_NAME = re.compile(r"^(NISAR_L[12]_.+_\d{8}T\d{6}_\d{8}T\d{6})_[A-Z]\d{5}_.*?(?:\.h5)?$")
+
+
+def scene_key(name: str) -> str | None:
+    """``name`` without what changes when JPL reprocesses the granule (its
+    composite release id, coverage flags and counter, after the stop time) and
+    without ``.h5`` -- or None if it is not a NISAR granule name."""
+    match = _SCENE_NAME.match(name)
+    return match.group(1) if match else None
+
+
 def find_h5(source: Source) -> str:
     """Root-relative path of the product's ``.h5``: the source itself when it
     is one file (named with ``.h5`` or not: ``download`` writes it to whatever

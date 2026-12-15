@@ -47,6 +47,10 @@ class NisarRSLC(SARProduct):
     (:class:`~satimg.sar_product.SARProduct`) work from.
     """
 
+    @classmethod
+    def scene_key(cls, name: str) -> str | None:
+        return parsing.scene_key(name)
+
     def __init__(self, source: Source):
         super().__init__(source)
         self._h5 = parsing.find_h5(self._source)

@@ -223,3 +223,16 @@ def test_heading_in_image_follows_the_radar_frame(product, centre):
 def test_the_doppler_shift_runs_along_the_rows(product, centre):
     d_row, d_col = product.doppler_pixel_shift(centre, SPEED, (fx.LOOK + 180) % 360)
     assert d_row > 0 and abs(d_col) < 0.05 * d_row  # a closing target, later in azimuth time
+
+
+def test_scene_key_ignores_what_a_reprocessing_changes():
+    key = "NISAR_L1_PR_RSLC_037_086_A_030_2005_DHDH_A_20261205T034839_20261205T034851"
+    for name in (
+        key + "_P05036_N_P_J_001.h5",
+        key + "_P05030_F_F_J_002",  # another release of the same acquisition
+        key + "_P05036_N_P_J_001.zip",
+    ):
+        assert satimg.scene_key(name) == key
+    assert satimg.scene_key(fx.NAME) == fx.NAME.split("_P05023")[0]
+    # the GCOV of the same acquisition is another product
+    assert satimg.scene_key(key.replace("_L1_", "_L2_").replace("RSLC", "GCOV") + "_P05036_N_P_J_001.h5") != key
