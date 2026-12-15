@@ -133,7 +133,7 @@ def test_metadata_is_the_geolocation_grid(product):
 
 def test_the_default_transformer_is_the_grid_moved_by_slant_range_layover(product):
     # a ship on the geoid sits dz * cos(incidence) of slant range nearer than the grid's own point
-    terrain, default = product.terrain_transformer._gcps, product.transformer._gcps
+    terrain, default = product.terrain_transformer._timed._gcps, product.transformer._timed._gcps
     assert len(terrain) == len(fx.NODE_ROWS) * len(fx.NODE_COLS)
     for g, m in zip(terrain, default, strict=True):
         inc = numpy.radians(fx.INCIDENCE_0 + 0.01 * g.col)
@@ -236,3 +236,56 @@ def test_the_doppler_shift_runs_along_the_rows(product, centre):
     spacing = product.metadata.attrs["azimuth_pixel_spacing"]
     assert d_row > 0 and abs(d_col) < 0.1 * d_row  # a closing target, later in azimuth time (the same anisotropy)
     assert d_row == pytest.approx(product.doppler_azimuth_shift_m(centre, SPEED, towards_satellite) / spacing, rel=0.05)
+
+
+# -- bursts: stacked without overlap in the image, overlapping in time ---------------------------------
+def _metres(a, b):
+    from pyproj import Geod
+
+    return Geod(ellps="WGS84").inv(a[1], a[0], b[1], b[0])[2]
+
+
+def test_lines_advance_at_their_true_spacing_across_the_stack(product):
+    # a burst's lines are DY apart on the ground; the next burst starts only (lines - overlap) line-times on
+    t = product.transformer
+    col = fx.WIDTH // 2
+    per_line = fx.DY_PER_ROW
+    for burst in range(fx.BURSTS):
+        first, last = burst * fx.LINES_PER_BURST, (burst + 1) * fx.LINES_PER_BURST - 1
+        span = _metres(t.rowcol_to_latlon((first, col))[0], t.rowcol_to_latlon((last, col))[0])
+        assert span == pytest.approx((last - first) * per_line, rel=2e-3)
+    a = t.rowcol_to_latlon((0, col))[0]
+    b = t.rowcol_to_latlon((fx.LINES_PER_BURST, col))[0]  # the second burst's first line
+    assert _metres(a, b) == pytest.approx((fx.LINES_PER_BURST - fx.OVERLAP) * per_line, rel=2e-3)
+
+
+def test_the_overlap_is_one_ground_strip_seen_by_two_bursts(product):
+    # line 299 (the first burst's last) and line 329 (the second's 30th) were imaged at the same time
+    t = product.transformer
+    last_of_first = t.rowcol_to_latlon((fx.LINES_PER_BURST - 1, 500))[0]
+    same_in_second = t.rowcol_to_latlon((fx.LINES_PER_BURST + fx.OVERLAP - 1, 500))[0]
+    assert _metres(last_of_first, same_in_second) < 1.0
+
+
+def test_a_point_is_placed_in_the_burst_nearest_its_middle(product):
+    t = product.transformer
+    # the middle of the overlap is where the choice changes sides
+    for row in (10, 150, 449, 700):  # inside a burst's own part: the same row comes back (the inverse's
+        # continuous coordinates put a pixel's centre half a pixel on)
+        assert t.latlon_to_rowcol(t.rowcol_to_latlon((row, 400)))[0, 0] == pytest.approx(row + 0.5, abs=0.1)
+    row = fx.LINES_PER_BURST - 1  # in the overlap: the second burst's copy of the same ground
+    back = t.latlon_to_rowcol(t.rowcol_to_latlon((row, 400)))[0, 0]
+    assert back == pytest.approx(row + fx.OVERLAP + 0.5, abs=0.1)
+
+
+def test_the_stored_geometry_keeps_the_burst_transformer(product):
+    from satimg.transform.burst_transformer import BurstTransformer
+    from satimg.transform.transformer_factory import load_transformer
+
+    assert isinstance(product.transformer, BurstTransformer)
+    again = load_transformer(json.loads(json.dumps(product.transformer.to_dict())))
+    assert isinstance(again, BurstTransformer)
+    rc = numpy.array([[5.0, 30.0], [440.0, 700.0], [820.0, 900.0]])
+    numpy.testing.assert_allclose(again.rowcol_to_latlon(rc), product.transformer.rowcol_to_latlon(rc), atol=1e-9)
+    ll = product.transformer.rowcol_to_latlon(rc)
+    numpy.testing.assert_allclose(again.latlon_to_rowcol(ll), product.transformer.latlon_to_rowcol(ll), atol=1e-6)

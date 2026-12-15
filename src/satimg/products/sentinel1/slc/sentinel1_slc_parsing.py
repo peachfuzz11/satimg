@@ -13,6 +13,7 @@ product-facing entry points.
 
 from __future__ import annotations
 
+import datetime
 import re
 from xml.etree import ElementTree
 
@@ -20,13 +21,14 @@ from satimg.products.sentinel1.grd.sentinel1_grd_parsing import (  # noqa: F401 
     GEOLOC_FIELDS,
     POL_ORDER,
     build_fields,
-    build_sea_level_transformer,
-    build_transformer,
     read_geolocation,
     read_manifest,
     scene_key,
 )
+from satimg.products.sentinel1.grd.sentinel1_grd_parsing import build_sea_level_transformer as _build_sea_level_transformer
+from satimg.products.sentinel1.grd.sentinel1_grd_parsing import build_transformer as _build_transformer
 from satimg.source.source import Source
+from satimg.transform.burst_transformer import BurstTransformer
 
 #: ``s1a-iw1-slc-vv-<start>-<stop>-<orbit>-<datatake>-<swath number>.tiff`` (or ``.xml``)
 _FILE = re.compile(r"^s1[a-d]-(?P<swath>iw[1-3]|ew[1-5]|s[1-6])-slc-(?P<pol>vv|vh|hh|hv)-.*\.(?P<ext>tiff|xml)$")
@@ -52,12 +54,49 @@ def swath_files(source: Source) -> dict[str, dict[str, dict[str, str]]]:
     return swaths
 
 
-def read_bursts(source: Source, relpath: str) -> dict:
-    """A swath annotation's burst layout: the lines in each burst and how many
-    bursts the swath's lines are stacked from."""
+def read_timing(source: Source, relpath: str) -> dict:
+    """A swath annotation's burst layout: ``lines`` per burst, each burst's
+    first-line ``burst_times`` and the ``interval`` between lines (seconds)."""
     with source.open(relpath) as f:
         root = ElementTree.parse(f).getroot()
     return {
-        "lines_per_burst": int(root.findtext(".//swathTiming/linesPerBurst")),
-        "burst_count": len(root.findall(".//swathTiming/burstList/burst")),
+        "lines": int(root.findtext(".//swathTiming/linesPerBurst")),
+        "interval": float(root.findtext(".//imageInformation/azimuthTimeInterval")),
+        "burst_times": [
+            datetime.datetime.fromisoformat(b.findtext("azimuthTime"))
+            for b in root.findall(".//swathTiming/burstList/burst")
+        ],
     }
+
+
+def _line_times(points: list[dict], timing: dict) -> list[dict]:
+    """``points`` with each ``row`` in azimuth time -- line-times from the first
+    burst's start -- instead of image lines."""
+    t0, dt = timing["burst_times"][0], timing["interval"]
+    return [
+        {**p, "row": (datetime.datetime.fromisoformat(p["azimuth_time"]) - t0).total_seconds() / dt}
+        for p in points
+    ]
+
+
+def _burst_starts(timing: dict) -> list[float]:
+    t0, dt = timing["burst_times"][0], timing["interval"]
+    return [(t - t0).total_seconds() / dt for t in timing["burst_times"]]
+
+
+def build_transformer(points: list[dict], timing: dict) -> BurstTransformer:
+    """The geolocation grid as the product ships it (each point at its own
+    ``height``), placed in the burst-stacked image."""
+    return BurstTransformer(
+        _build_transformer(_line_times(points, timing)), _burst_starts(timing), timing["lines"]
+    )
+
+
+def build_sea_level_transformer(points: list[dict], range_pixel_spacing: float, timing: dict) -> BurstTransformer:
+    """For a target on the sea surface (see
+    :func:`~satimg.products.sentinel1.grd.sentinel1_grd_parsing.build_sea_level_transformer`),
+    the slant-range layover moving each point's sample."""
+    return BurstTransformer(
+        _build_sea_level_transformer(_line_times(points, timing), range_pixel_spacing, ground_range=False),
+        _burst_starts(timing), timing["lines"],
+    )

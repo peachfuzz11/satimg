@@ -71,10 +71,15 @@ class Sentinel1SLC(SARProduct):
         annotation = next(iter(self._files[swath].values()))["annotation"]
         points, attrs, shape = parsing.read_geolocation(self._source, annotation, self._timestamp)
         attrs |= {"swath": swath, "polarisations": [p.upper() for p in self._files[swath]]}
-        attrs |= parsing.read_bursts(self._source, annotation)
-        self._points = points
+        timing = parsing.read_timing(self._source, annotation)
+        attrs |= {
+            "lines_per_burst": timing["lines"],
+            "burst_count": len(timing["burst_times"]),
+            "azimuth_time_interval": timing["interval"],
+        }
+        self._points, self._timing = points, timing
         self._geometry = SAROrbitGeometry(
-            parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"], ground_range=False),
+            parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"], timing),
             parsing.build_fields(points), attrs, shape,
         )
 
@@ -93,7 +98,7 @@ class Sentinel1SLC(SARProduct):
         """The geolocation grid as the product ships it: each point's latitude / longitude at the grid's own ``height``
         (a DEM's, about 0 m over the sea). :attr:`transformer`, the default, is the same grid for a target on the sea
         surface, where a ship is; this one is for a target at the grid's height (a point on the terrain it describes)."""
-        return parsing.build_transformer(self._points)
+        return parsing.build_transformer(self._points, self._timing)
 
     @property
     def mode(self) -> str:

@@ -114,6 +114,7 @@ def read_geolocation(
             "latitude": float(gp.findtext("latitude")),
             "longitude": float(gp.findtext("longitude")),
             "height": float(gp.findtext("height")),
+            "azimuth_time": gp.findtext("azimuthTime"),
         }
         for name, (tag, _units) in GEOLOC_FIELDS.items():
             pt[name] = float(gp.findtext(tag))

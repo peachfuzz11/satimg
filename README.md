@@ -380,7 +380,9 @@ product.raw.band.values                                       # ['VV', 'VH'], co
 
 Each swath is stacked from bursts (`metadata.attrs["lines_per_burst"]`,
 `["burst_count"]`) and `raw` leaves the product's zero edge samples as they
-are. `footprint` is the whole product's. Geolocation, metadata and the
+are. Bursts overlap in time (about 160 lines) but are stacked without overlap, so the
+transformer works in azimuth time per burst (`BurstTransformer`): a ground point in an
+overlap is placed in the burst whose middle is nearest. `footprint` is the whole product's. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
 `get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to

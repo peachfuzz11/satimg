@@ -20,6 +20,10 @@ SWATHS = ("IW1", "IW2")
 POLS = ("vv", "vh")
 
 LINES_PER_BURST, BURSTS, WIDTH = 300, 3, 1024
+#: lines each burst overlaps the next in time (about a ninth, as on a real IW swath): the
+#: bursts are stacked without overlap in the image, so a line's azimuth time is not linear in it
+OVERLAP = 30
+LINE_TIME = 2.0556e-3  # seconds
 HEIGHT = LINES_PER_BURST * BURSTS
 RANGE_SPACING, AZIMUTH_SPACING = 2.3, 14.1
 START = datetime.datetime(2026, 8, 1, 6, 10, 10)
@@ -45,10 +49,18 @@ _ALONG = numpy.array([numpy.sin(numpy.deg2rad(PLATFORM_HEADING)), numpy.cos(nump
 _ACROSS = numpy.array([numpy.sin(numpy.deg2rad(LOOK)), numpy.cos(numpy.deg2rad(LOOK))])
 
 
+def line_time(row):
+    """Line-times from the first burst's start at which image line ``row`` was
+    imaged: its line within its burst, from the burst's start."""
+    burst = min(int(row) // LINES_PER_BURST, BURSTS - 1)
+    return burst * (LINES_PER_BURST - OVERLAP) + (row - burst * LINES_PER_BURST)
+
+
 def utm(row, col):
-    """The UTM position of line ``row``, sample ``col`` of IW1: rows run along
-    the platform's heading, samples along the look direction."""
-    return tuple(numpy.array([X0, Y0]) + row * DY_PER_ROW * _ALONG + col * DX_PER_COL * _ACROSS)
+    """The UTM position of line ``row``, sample ``col`` of IW1: along the
+    platform's heading with the line's azimuth time, along the look direction
+    with the sample."""
+    return tuple(numpy.array([X0, Y0]) + line_time(row) * DY_PER_ROW * _ALONG + col * DX_PER_COL * _ACROSS)
 
 
 CENTRE_UTM = utm((HEIGHT - 1) / 2, (WIDTH - 1) / 2)
@@ -83,7 +95,7 @@ def _annotation(col_offset: int) -> str:
             lon, lat = to_latlon.transform(*utm(row, col + col_offset))
             slant_time = 2 * (SLANT_RANGE_0 + RANGE_SPACING * (col + col_offset)) / LIGHT_SPEED
             points.append(
-                f"<geolocationGridPoint><azimuthTime>{_time(row * 0.0)}</azimuthTime><slantRangeTime>{slant_time}</slantRangeTime>"
+                f"<geolocationGridPoint><azimuthTime>{_time(line_time(row) * LINE_TIME)}</azimuthTime><slantRangeTime>{slant_time}</slantRangeTime>"
                 f"<line>{row}</line><pixel>{col}</pixel><latitude>{lat}</latitude><longitude>{lon}</longitude>"
                 f"<height>{heights[0]}</height><incidenceAngle>{INCIDENCE_0 + 0.01 * col}</incidenceAngle>"
                 f"<elevationAngle>{INCIDENCE_0 - 3 + 0.01 * col}</elevationAngle></geolocationGridPoint>"
@@ -98,13 +110,16 @@ def _annotation(col_offset: int) -> str:
         f"<velocity><x>{v[0]}</x><y>{v[1]}</y><z>{v[2]}</z></velocity></orbit>"
         for t, p, v in zip(times, positions, velocities)
     )
-    bursts = "".join("<burst/>" for _ in range(BURSTS))
+    bursts = "".join(
+        f"<burst><azimuthTime>{_time(b * (LINES_PER_BURST - OVERLAP) * LINE_TIME)}</azimuthTime></burst>"
+        for b in range(BURSTS)
+    )
     return f"""<?xml version="1.0"?>
 <product>
 <generalAnnotation><productInformation><pass>Ascending</pass><platformHeading>{PLATFORM_HEADING - 360}</platformHeading></productInformation>
 <orbitList count="{len(times)}">{orbits}</orbitList></generalAnnotation>
 <imageAnnotation><imageInformation><incidenceAngleMidSwath>{INCIDENCE_0}</incidenceAngleMidSwath>
-<azimuthPixelSpacing>{AZIMUTH_SPACING}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
+<azimuthTimeInterval>{LINE_TIME}</azimuthTimeInterval><azimuthPixelSpacing>{AZIMUTH_SPACING}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
 <numberOfSamples>{WIDTH}</numberOfSamples><numberOfLines>{HEIGHT}</numberOfLines></imageInformation></imageAnnotation>
 <swathTiming><linesPerBurst>{LINES_PER_BURST}</linesPerBurst><samplesPerBurst>{WIDTH}</samplesPerBurst><burstList count="{BURSTS}">{bursts}</burstList></swathTiming>
 <geolocationGrid><geolocationGridPointList count="{len(points)}">{''.join(points)}</geolocationGridPointList></geolocationGrid>
