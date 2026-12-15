@@ -21,6 +21,7 @@ from pyproj import Transformer
 from rasterio.control import GroundControlPoint
 from rasterio.crs import CRS
 
+from satimg.geoid import geoid_height
 from satimg.products.nisar.gcov import nisar_gcov_parsing as gcov
 from satimg.products.nisar.gcov.nisar_gcov_parsing import (  # noqa: F401  (shared, re-exported)
     CUBE_FIELDS,
@@ -83,8 +84,22 @@ def read_swath(h5, epoch: datetime.datetime) -> dict:
     }
 
 
+def _at_height(cube: numpy.ndarray, heights: numpy.ndarray, target: numpy.ndarray) -> numpy.ndarray:
+    """``cube`` (height, y, x) linearly interpolated to the height ``target`` (y, x)
+    of each node -- or its nearest layer where that is outside the cube."""
+    order = numpy.argsort(heights)
+    heights, cube = heights[order], cube[order]
+    if len(heights) == 1:
+        return cube[0]
+    i = numpy.clip(numpy.searchsorted(heights, target, side="right") - 1, 0, len(heights) - 2)
+    t = numpy.clip((target - heights[i]) / (heights[i + 1] - heights[i]), 0.0, 1.0)
+    lower = numpy.take_along_axis(cube, i[None], axis=0)[0]
+    upper = numpy.take_along_axis(cube, (i + 1)[None], axis=0)[0]
+    return lower * (1 - t) + upper * t
+
+
 def read_geolocation(h5, swath: dict, epoch: datetime.datetime) -> dict:
-    """The geolocation cube at sea level, on a coarse grid of image pixel
+    """The geolocation cube at the sea surface, on a coarse grid of image pixel
     coordinates: ``{"rows", "cols", "points", <field>: (rows, cols) values}``
     -- ``points`` the nodes' ``(row, col, lat, lon)`` for the
     :class:`~satimg.transform.gcp_transformer.GCPTransformer`, and a value
@@ -97,15 +112,32 @@ def read_geolocation(h5, swath: dict, epoch: datetime.datetime) -> dict:
     rows = (times[ti] - swath["time0"]) / swath["time_step"]
     cols = (ranges[ri] - swath["range0"]) / swath["range_step"]
 
+    cubes = {}
+
+    def layers(name: str) -> numpy.ndarray:
+        if name not in cubes:
+            cubes[name] = cube[name][:, ti, :][:, :, ri].astype(float)
+        return cubes[name]
+
+    epsg = int(numpy.asarray(cube["epsg"][()]).ravel()[0])
+    to_latlon = Transformer.from_crs(epsg, 4326, always_xy=True)
+    # A ship floats on the geoid, tens of metres above the ellipsoid (+-100 m
+    # across the oceans): a target dz higher than a point of the cube appears
+    # dz / tan(incidence) further out in range. So the cube is read at each node's
+    # geoid height -- the node placed at the ellipsoid first, which finds it to
+    # within the metre the geoid varies over the dz shift of a node.
+    xs, ys = (gcov._at_sea_level(layers(n), heights) for n in ("coordinateX", "coordinateY"))
+    lon, lat = to_latlon.transform(xs, ys)
+    sea = geoid_height(lat, lon)
+
     def at_sea_level(name: str) -> numpy.ndarray:
         data = cube[name]
         if data.ndim == 3:
-            return gcov._at_sea_level(data[:, ti, :][:, :, ri].astype(float), heights)
+            return _at_height(layers(name), heights, sea)
         return data[ti, :][:, ri].astype(float)
 
     xs, ys = at_sea_level("coordinateX"), at_sea_level("coordinateY")
-    epsg = int(numpy.asarray(cube["epsg"][()]).ravel()[0])
-    lon, lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform(xs, ys)
+    lon, lat = to_latlon.transform(xs, ys)
     out = {
         "rows": rows,
         "cols": cols,
