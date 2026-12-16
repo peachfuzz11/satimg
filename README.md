@@ -624,7 +624,7 @@ and downloads with the same CDSE account as Sentinel-1 / -2.
 
 `search` is anonymous; `download` needs a (free) account for the archive --
 except the open-data catalogues (Umbra, Capella, ICEYE, Vantor, Planet and
-Satellogic), which need none at all.
+Satellogic) and Sentinel-2 L1C from Google, which need none at all.
 Pass credentials to the connector, or set environment variables
 (`CDSE_USERNAME` / `CDSE_PASSWORD` for Copernicus, `USGS_USERNAME` /
 `USGS_PASSWORD` / optional `USGS_TOKEN` for USGS, `EARTHDATA_TOKEN` -- or
@@ -650,6 +650,13 @@ connector = get_connector("sentinel-2-l1c",
                           username="me@example.com", password="...")
 connector.download(items[0], "/data/scene.zip")
 ```
+
+`get_connector("sentinel-2-l1c-google")` searches the same Copernicus
+catalogue but downloads from Google's public Sentinel-2 bucket, with no
+account, and writes the same `<name>.SAFE/` zip. The bucket does not hold
+every product the catalogue lists -- mostly scenes from before 2024 that ESA
+has reprocessed, which it has only under their original processing baseline.
+Such a `download` raises `FileNotFoundError` rather than fetch another version.
 
 A scene that ESA or USGS reprocesses comes back under a new name: Sentinel-1
 changes its product unique id (`..._04368F_4953_COG` → `..._04368F_A1B2_COG`),
