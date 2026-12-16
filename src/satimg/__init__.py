@@ -62,6 +62,9 @@ from satimg.products.sentinel1.slc.sentinel1_slc_asf_connector import (
 )
 from satimg.products.sentinel2.l1c.sentinel2_l1c import Sentinel2L1C
 from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CConnector
+from satimg.products.sentinel2.l1c.sentinel2_l1c_google_connector import (
+    Sentinel2L1CGoogleConnector,
+)
 from satimg.products.sentinel3.olci.sentinel3_olci import Sentinel3OLCI
 from satimg.products.sentinel3.olci.sentinel3_olci_connector import (
     Sentinel3OLCIConnector,
@@ -133,6 +136,7 @@ __all__ = [
     "Sentinel1SLCConnector",
     "Sentinel1SLCASFConnector",
     "Sentinel2L1CConnector",
+    "Sentinel2L1CGoogleConnector",
     "Sentinel3OLCIConnector",
     "UmbraGECConnector",
     "VantorVisualConnector",
