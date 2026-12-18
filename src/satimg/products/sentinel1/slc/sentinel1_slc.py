@@ -11,6 +11,8 @@ import xarray
 
 from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
+from satimg.readers.deburst import deburst as coalesce
+from satimg.readers.deburst import height as coalesced_height
 from satimg.readers.raster import keep_open, merge_bands
 from satimg.readers.thumbnail import load_thumbnail
 from satimg.registry import register
@@ -38,7 +40,16 @@ class Sentinel1SLC(SARProduct):
     polarisation (``VV``, ``VH``, ...), in the swath's slant-range geometry:
     azimuth down the image, slant range across it. A swath is stacked from
     bursts (:attr:`metadata` ``attrs["lines_per_burst"]``, ``["burst_count"]``)
-    whose first and last lines and samples are zero, as the product ships it.
+    that overlap each other in time by a tenth or so (a couple of kilometres), and whose edge lines and samples
+    are zero. The product ships them stacked, the overlap kept, so a ship in it is in the image twice, a line is
+    not at a fixed azimuth spacing from the next across a seam, and a box drawn on one copy is not on the other.
+    By default (``deburst=True``) the reader coalesces them, lazily, into one continuous image: line ``k`` is the
+    ground imaged ``k`` line-times (``attrs["azimuth_time_interval"]`` seconds) after the first burst started,
+    taken from the burst whose middle is nearest in time, at its nearest line. Nothing is resampled -- a line is at
+    most half a line-time (7 m) from its true time -- and the phase is not deramped, so the image is for amplitude
+    and power; each target is in it once, the transformer is a plain grid (a line is a time), and the burst edges'
+    zeros are gone but for the first line. ``deburst=False`` gives the stacked image, with a
+    :class:`~satimg.transform.burst_transformer.BurstTransformer` placing a point in the burst nearest its middle.
     ``visual`` is the usual dB -> sigmoid stretch of the mean power as a single
     greyscale band.
 
@@ -56,8 +67,9 @@ class Sentinel1SLC(SARProduct):
     def scene_key(cls, name: str) -> str | None:
         return parsing.scene_key(name)
 
-    def __init__(self, source: Source, swath: str | None = None):
+    def __init__(self, source: Source, swath: str | None = None, deburst: bool = True):
         super().__init__(source)
+        self._deburst = deburst
         self._files = parsing.swath_files(self._source)
         if swath is None:
             swath = next(iter(self._files))
@@ -78,9 +90,15 @@ class Sentinel1SLC(SARProduct):
             "azimuth_time_interval": timing["interval"],
         }
         self._points, self._timing = points, timing
+        if deburst:
+            starts = parsing.burst_starts(timing)
+            shape = (coalesced_height(starts, timing["lines"]), shape[1])
+            fields = parsing.build_fields(parsing.line_time_points(points, timing))
+        else:
+            fields = parsing.build_fields(points)
+        attrs |= {"deburst": deburst}
         self._geometry = SAROrbitGeometry(
-            parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"], timing),
-            parsing.build_fields(points), attrs, shape,
+            parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"], timing, deburst), fields, attrs, shape
         )
 
     @property
@@ -98,7 +116,7 @@ class Sentinel1SLC(SARProduct):
         """The geolocation grid as the product ships it: each point's latitude / longitude at the grid's own ``height``
         (a DEM's, about 0 m over the sea). :attr:`transformer`, the default, is the same grid for a target on the sea
         surface, where a ship is; this one is for a target at the grid's height (a point on the terrain it describes)."""
-        return parsing.build_transformer(self._points, self._timing)
+        return parsing.build_transformer(self._points, self._timing, self._deburst)
 
     @property
     def mode(self) -> str:
@@ -115,7 +133,11 @@ class Sentinel1SLC(SARProduct):
 
     def _open_raw(self, tile: int | tuple[int, int], overview: int = 1) -> xarray.DataArray:
         merged = merge_bands(list(self._measurements), tile=tile, overview=overview)
-        da = label_bands(as_band_yx(merged), [pol.upper() for pol in self._measurements.values()])
+        stacked = label_bands(as_band_yx(merged), [pol.upper() for pol in self._measurements.values()])
+        if not self._deburst:
+            return keep_open(stacked, merged)
+        tw, th = (tile, tile) if isinstance(tile, int) else tile
+        da = coalesce(stacked, parsing.burst_starts(self._timing), self._timing["lines"]).chunk({"band": -1, "x": tw, "y": th})
         return keep_open(da, merged)
 
     def _render_visual(

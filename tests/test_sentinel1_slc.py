@@ -3,6 +3,7 @@ import zipfile
 
 import numpy
 import pytest
+import xarray
 
 import satimg
 from satimg.connectors.connector_factory import get_connector
@@ -26,6 +27,13 @@ def safe(tmp_path_factory):
 @pytest.fixture(scope="module")
 def product(safe):
     with satimg.open(str(safe)) as p:
+        yield p
+
+
+@pytest.fixture(scope="module")
+def stacked(safe):
+    """The swath as the product ships it: bursts stacked, their overlap kept."""
+    with Sentinel1SLC(open_source(str(safe)), deburst=False) as p:
         yield p
 
 
@@ -68,7 +76,7 @@ def test_a_safe_without_slc_swaths_is_refused(tmp_path):
 def test_opens_the_first_swath(product):
     assert isinstance(product, Sentinel1SLC)
     assert (product.swath, product.swaths, product.mode) == ("IW1", ["IW1", "IW2"], "IW")
-    assert product.shape == (2, fx.HEIGHT, fx.WIDTH)
+    assert product.shape == (2, fx.DEBURSTED_HEIGHT, fx.WIDTH)
     assert list(product.raw.band.values) == ["VV", "VH"]
     assert product.timestamp.isoformat() == "2026-08-01T06:10:23.500000"
     attrs = product.metadata.attrs
@@ -80,7 +88,7 @@ def test_picks_a_swath(safe):
     with Sentinel1SLC(open_source(str(safe)), swath="iw2") as p:
         assert p.swath == "IW2"
         # IW2's own image: no ship in it
-        assert abs(p.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
+        assert abs(p.raw.sel(band="VV").values[fx.SHIP_DEBURSTED]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
     with pytest.raises(ValueError, match="IW3"):
         Sentinel1SLC(open_source(str(safe)), swath="IW3")
 
@@ -88,23 +96,24 @@ def test_picks_a_swath(safe):
 def test_raw_is_the_complex_image(product):
     assert product.dtype == numpy.complex64
     vv = product.raw.sel(band="VV").values
-    assert abs(vv[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+    assert abs(vv[fx.SHIP_DEBURSTED]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
     assert abs(vv[10, 10]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
-    assert numpy.angle(vv[fx.SHIP]) == pytest.approx(numpy.pi / 4, abs=1e-2)  # the phase survives
-    assert (vv[fx.LINES_PER_BURST] == 0).all()  # a burst's first line
+    assert numpy.angle(vv[fx.SHIP_DEBURSTED]) == pytest.approx(numpy.pi / 4, abs=1e-2)  # the phase survives
+    # the zero first line of every burst falls in an overlap, where the burst before is nearer: only the first remains
+    assert numpy.flatnonzero((vv == 0).all(axis=1)).tolist() == [0]
     assert abs(product.raw.sel(band="VH").values[10, 10]) ** 2 == pytest.approx(fx.SEA_POWER / 16, rel=1e-2)
 
 
 def test_visual_ship_bright_sea_dark_invalid_black(product):
     v = product.visual.values[0]
     assert product.visual.dtype == numpy.uint8
-    assert v[fx.SHIP] > 240
+    assert v[fx.SHIP_DEBURSTED] > 240
     assert v[10, 10] < 100
-    assert (v[fx.LINES_PER_BURST] == 0).all()
+    assert numpy.flatnonzero((v == 0).all(axis=1)).tolist() == [0]
 
 
 def test_patches_carry_the_ship(product):
-    patch = next(p for p in product.patches_at([(fx.SHIP[1], fx.SHIP[0])], 32))
+    patch = next(p for p in product.patches_at([(fx.SHIP[1], fx.SHIP_DEBURSTED[0])], 32))
     assert patch.visual.values[0, 16, 16] > 240
     assert patch.raw.dtype == numpy.complex64
 
@@ -120,7 +129,7 @@ def test_zip_native(safe, tmp_path):
             z.write(f, f"{fx.NAME}/{f.relative_to(safe)}")
     with satimg.open(str(archive)) as p:
         assert isinstance(p, Sentinel1SLC)
-        assert abs(p.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+        assert abs(p.raw.sel(band="VV").values[fx.SHIP_DEBURSTED]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
 
 
 # -- geometry ------------------------------------------------------------------
@@ -133,7 +142,7 @@ def test_metadata_is_the_geolocation_grid(product):
 
 def test_the_default_transformer_is_the_grid_moved_by_slant_range_layover(product):
     # a ship on the geoid sits dz * cos(incidence) of slant range nearer than the grid's own point
-    terrain, default = product.terrain_transformer._timed._gcps, product.transformer._timed._gcps
+    terrain, default = product.terrain_transformer._gcps, product.transformer._gcps
     assert len(terrain) == len(fx.NODE_ROWS) * len(fx.NODE_COLS)
     for g, m in zip(terrain, default, strict=True):
         inc = numpy.radians(fx.INCIDENCE_0 + 0.01 * g.col)
@@ -176,7 +185,7 @@ def test_correct_position_undoes_the_shift(product, centre):
 
 def test_stored_geometry_keeps_the_sar_methods(product, centre):
     stored = satimg.SAROrbitGeometry.from_dict(json.loads(json.dumps(product.geometry.to_dict())))
-    assert (stored.height, stored.width) == (fx.HEIGHT, fx.WIDTH)
+    assert (stored.height, stored.width) == (fx.DEBURSTED_HEIGHT, fx.WIDTH)
     assert stored.doppler_azimuth_shift_m(centre, SPEED, 10.0) == pytest.approx(
         product.doppler_azimuth_shift_m(centre, SPEED, 10.0)
     )
@@ -245,9 +254,9 @@ def _metres(a, b):
     return Geod(ellps="WGS84").inv(a[1], a[0], b[1], b[0])[2]
 
 
-def test_lines_advance_at_their_true_spacing_across_the_stack(product):
+def test_lines_advance_at_their_true_spacing_across_the_stack(stacked):
     # a burst's lines are DY apart on the ground; the next burst starts only (lines - overlap) line-times on
-    t = product.transformer
+    t = stacked.transformer
     col = fx.WIDTH // 2
     per_line = fx.DY_PER_ROW
     for burst in range(fx.BURSTS):
@@ -259,16 +268,16 @@ def test_lines_advance_at_their_true_spacing_across_the_stack(product):
     assert _metres(a, b) == pytest.approx((fx.LINES_PER_BURST - fx.OVERLAP) * per_line, rel=2e-3)
 
 
-def test_the_overlap_is_one_ground_strip_seen_by_two_bursts(product):
+def test_the_overlap_is_one_ground_strip_seen_by_two_bursts(stacked):
     # line 299 (the first burst's last) and line 329 (the second's 30th) were imaged at the same time
-    t = product.transformer
+    t = stacked.transformer
     last_of_first = t.rowcol_to_latlon((fx.LINES_PER_BURST - 1, 500))[0]
     same_in_second = t.rowcol_to_latlon((fx.LINES_PER_BURST + fx.OVERLAP - 1, 500))[0]
     assert _metres(last_of_first, same_in_second) < 1.0
 
 
-def test_a_point_is_placed_in_the_burst_nearest_its_middle(product):
-    t = product.transformer
+def test_a_point_is_placed_in_the_burst_nearest_its_middle(stacked):
+    t = stacked.transformer
     # the middle of the overlap is where the choice changes sides
     for row in (10, 150, 449, 700):  # inside a burst's own part: the same row comes back (the inverse's
         # continuous coordinates put a pixel's centre half a pixel on)
@@ -278,14 +287,96 @@ def test_a_point_is_placed_in_the_burst_nearest_its_middle(product):
     assert back == pytest.approx(row + fx.OVERLAP + 0.5, abs=0.1)
 
 
-def test_the_stored_geometry_keeps_the_burst_transformer(product):
+def test_the_stored_geometry_keeps_the_burst_transformer(stacked):
     from satimg.transform.burst_transformer import BurstTransformer
     from satimg.transform.transformer_factory import load_transformer
 
-    assert isinstance(product.transformer, BurstTransformer)
-    again = load_transformer(json.loads(json.dumps(product.transformer.to_dict())))
+    assert isinstance(stacked.transformer, BurstTransformer)
+    again = load_transformer(json.loads(json.dumps(stacked.transformer.to_dict())))
     assert isinstance(again, BurstTransformer)
     rc = numpy.array([[5.0, 30.0], [440.0, 700.0], [820.0, 900.0]])
-    numpy.testing.assert_allclose(again.rowcol_to_latlon(rc), product.transformer.rowcol_to_latlon(rc), atol=1e-9)
-    ll = product.transformer.rowcol_to_latlon(rc)
-    numpy.testing.assert_allclose(again.latlon_to_rowcol(ll), product.transformer.latlon_to_rowcol(ll), atol=1e-6)
+    numpy.testing.assert_allclose(again.rowcol_to_latlon(rc), stacked.transformer.rowcol_to_latlon(rc), atol=1e-9)
+    ll = stacked.transformer.rowcol_to_latlon(rc)
+    numpy.testing.assert_allclose(again.latlon_to_rowcol(ll), stacked.transformer.latlon_to_rowcol(ll), atol=1e-6)
+
+
+# -- coalesced bursts: one continuous image, each line at its own line-time ---------------------------------
+def _bright(product):
+    return int((abs(product.raw.sel(band="VV").values) ** 2 > fx.SHIP_POWER / 2).sum())
+
+
+def test_the_stacked_image_holds_an_overlap_ship_twice_the_default_once(product, stacked):
+    assert stacked.shape == (2, fx.HEIGHT, fx.WIDTH)
+    assert stacked.metadata.attrs["deburst"] is False and product.metadata.attrs["deburst"] is True
+    assert _bright(stacked) == 9 * 3  # the ship, and the other twice
+    assert _bright(product) == 9 * 2  # the overlap one's copies coalesced; its pixels intact across the seam
+
+
+def test_the_default_raw_is_lazy(product):
+    assert product.raw.chunks is not None
+
+
+def test_lines_advance_at_their_true_spacing_across_the_whole_image(product):
+    t = product.transformer
+    col = fx.WIDTH // 2
+    rows = numpy.arange(0, fx.DEBURSTED_HEIGHT, 30)
+    points = t.rowcol_to_latlon(numpy.column_stack((rows, numpy.full(len(rows), col))))
+    steps = [_metres(a, b) for a, b in zip(points[:-1], points[1:])]
+    assert steps == pytest.approx([30 * fx.DY_PER_ROW] * len(steps), rel=2e-3)  # no jump where the bursts were joined
+
+
+def test_a_pixel_geolocates_as_it_did_in_its_burst(product, stacked):
+    for coalesced, (row, col) in (
+        (fx.SHIP_DEBURSTED, fx.SHIP),
+        (fx.OVERLAP_SHIP_DEBURSTED, fx.OVERLAP_SHIPS[0]),
+        (fx.OVERLAP_SHIP_DEBURSTED, fx.OVERLAP_SHIPS[1]),  # the same ground in the next burst
+    ):
+        a = product.transformer.rowcol_to_latlon(coalesced)[0]
+        b = stacked.transformer.rowcol_to_latlon((row, col))[0]
+        assert _metres(a, b) < 1.0
+
+
+def test_a_ship_is_found_where_the_transformer_puts_it(product):
+    for row, col in (fx.SHIP_DEBURSTED, fx.OVERLAP_SHIP_DEBURSTED):
+        lat, lon = product.transformer.rowcol_to_latlon((row, col))[0]
+        back = product.transformer.latlon_to_rowcol((lat, lon))[0]
+        assert tuple(back) == pytest.approx((row + 0.5, col + 0.5), abs=0.1)
+        assert abs(product.raw.sel(band="VV").values[row, col]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+
+
+def test_the_metadata_grid_is_on_the_coalesced_lines(product):
+    last = fx.DEBURSTED_HEIGHT - 1
+    assert product.metadata.incidence_angle.at((last, fx.WIDTH - 1)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * (fx.WIDTH - 1))
+
+
+def test_the_coalesced_transformer_is_stored_as_a_plain_grid(product):
+    from satimg.transform.gcp_transformer import GCPTransformer
+    from satimg.transform.transformer_factory import load_transformer
+
+    again = load_transformer(json.loads(json.dumps(product.transformer.to_dict())))
+    assert isinstance(product.transformer, GCPTransformer) and isinstance(again, GCPTransformer)
+
+
+def test_the_doppler_shift_is_the_same_coalesced(product, stacked):
+    towards_satellite = (fx.LOOK + 180) % 360
+    a = product.doppler_pixel_shift(fx.SHIP_DEBURSTED, SPEED, towards_satellite)
+    b = stacked.doppler_pixel_shift(fx.SHIP, SPEED, towards_satellite)
+    assert a == pytest.approx(b, abs=0.05)
+
+
+# -- the plan, with the fractional burst starts of a real product ---------------------------------------
+def test_plan_takes_each_line_from_the_nearest_burst_at_the_nearest_line():
+    from satimg.readers import deburst as module
+
+    starts, lines = [0.0, 1341.7, 2683.4, 4025.1], 1500
+    stack = xarray.DataArray(
+        numpy.concatenate([s + numpy.arange(lines) for s in starts])[None, :, None],
+        dims=("band", "y", "x"), coords={"y": numpy.arange(lines * len(starts)) + 0.5, "x": [0.5]},
+    )
+    out = module.deburst(stack, starts, lines)
+    assert out.sizes["y"] == module.height(starts, lines) == 4025 + 1500
+    time = out.values[0, :, 0]  # each output line's own line-time
+    assert numpy.abs(time - numpy.arange(len(time))).max() <= 0.5 + 1e-9
+    runs = module.plan(starts, lines)
+    assert [b for b, _, _ in runs] == [0, 1, 2, 3]
+    assert sum(n for _, _, n in runs) == len(time) and [f for _, f, _ in runs][0] == 0

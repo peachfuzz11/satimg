@@ -380,10 +380,13 @@ product.raw.band.values                                       # ['VV', 'VH'], co
 ```
 
 Each swath is stacked from bursts (`metadata.attrs["lines_per_burst"]`,
-`["burst_count"]`) and `raw` leaves the product's zero edge samples as they
-are. Bursts overlap in time (about 160 lines) but are stacked without overlap, so the
-transformer works in azimuth time per burst (`BurstTransformer`): a ground point in an
-overlap is placed in the burst whose middle is nearest. `footprint` is the whole product's. Geolocation, metadata and the
+`["burst_count"]`) that overlap in time by about 160 lines, and the product ships them stacked with the overlap kept,
+so a ship in it is in the image twice. By default (`deburst=True`) `raw` coalesces them lazily into one continuous
+image: line `k` is the ground imaged `k` line-times after the first burst started, taken from the burst whose middle is
+nearest in time, at its nearest line. Nothing is resampled (a line is at most half a line-time, 7 m, from its true
+time) and the phase is not deramped, so it is for amplitude and power. The transformer is then a plain grid, a line
+being a time. `deburst=False` gives the stacked image, where the transformer (`BurstTransformer`) places a ground point
+in the burst whose middle is nearest. `footprint` is the whole product's. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
 `get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to
