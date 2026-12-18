@@ -140,6 +140,6 @@ def test_download_takes_the_grd(tmp_path, monkeypatch):
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.products.iceye.grd.iceye_grd_connector.stream_to_zip", stream_to_zip)
+    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", stream_to_zip)
     IceyeGRDConnector().download(item, str(tmp_path / "i.zip"))
     assert fetched == {f"{fx.NAME}/{fx.NAME}_GRD.tif": f"{base}_GRD.tif"}

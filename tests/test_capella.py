@@ -146,7 +146,7 @@ def test_download_takes_image_metadata_and_thumbnail(tmp_path, monkeypatch):
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.products.capella.gec.capella_gec_connector.stream_to_zip", stream_to_zip)
+    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", stream_to_zip)
     CapellaGECConnector().download(item, str(tmp_path / "c.zip"))
     assert fetched == {
         f"{fx.NAME}/{fx.NAME}.tif": item["assets"]["HH"]["href"],

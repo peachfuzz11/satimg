@@ -21,7 +21,6 @@ import posixpath
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
-from satimg.connectors.connector_utils import stream_to_zip
 from satimg.connectors.static_stac_connector import StaticSTACConnector
 from satimg.connectors.static_stac_utils import parse_datetime
 from satimg.products.umbra.gec import umbra_gec_parsing
@@ -81,11 +80,8 @@ class UmbraGECConnector(StaticSTACConnector):
             raise FileNotFoundError(f"no GEC image in {prefix}{folder}/")
         return folder, keys
 
-    def download(self, item: dict, save_path: str) -> str:
-        """Zip the collect's ``_GEC.tif`` (hundreds of MB to a GB or so) and
-        metadata JSON to ``save_path``, as ``<collect folder>/<file>``."""
-        session = self._get_session()
-        folder, keys = self.collect_files(session, item)
-        logger.info("downloading %s (%s) -> %s", item["id"], folder, save_path)
-        members = {f"{folder}/{posixpath.basename(k)}": f"{BUCKET}/{quote(k)}" for k in keys}
-        return stream_to_zip(session, members, save_path)
+    def _members(self, item: dict) -> dict:
+        """The collect's ``_GEC.tif`` (hundreds of MB to a GB or so) and
+        metadata JSON, as ``<collect folder>/<file>``."""
+        folder, keys = self.collect_files(self._get_session(), item)
+        return {f"{folder}/{posixpath.basename(k)}": f"{BUCKET}/{quote(k)}" for k in keys}
