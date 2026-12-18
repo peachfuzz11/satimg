@@ -14,7 +14,6 @@ from __future__ import annotations
 import logging
 import posixpath
 
-from satimg.connectors.connector_utils import stream_to_zip
 from satimg.connectors.static_stac_connector import StaticSTACConnector
 
 logger = logging.getLogger(__name__)
@@ -29,9 +28,9 @@ class CapellaGECConnector(StaticSTACConnector):
     def _wanted(self, href: str) -> bool:
         return "_GEC_" in posixpath.basename(href)
 
-    def download(self, item: dict, save_path: str) -> str:
-        """Zip the GEC image (a few hundred MB), its extended metadata and
-        the quick-look to ``save_path``, as ``<item id>/<file>``."""
+    def _members(self, item: dict) -> dict:
+        """The GEC image (a few hundred MB), its extended metadata and the
+        quick-look, as ``<item id>/<file>``."""
         assets = item["assets"]
         image = next(
             a for a in assets.values() if "data" in a.get("roles", []) and a["href"].endswith(".tif")
@@ -39,6 +38,4 @@ class CapellaGECConnector(StaticSTACConnector):
         hrefs = [image["href"], assets["metadata"]["href"]]
         if "thumbnail" in assets:
             hrefs.append(assets["thumbnail"]["href"])
-        logger.info("downloading %s -> %s", item["id"], save_path)
-        members = {f"{item['id']}/{posixpath.basename(h)}": h for h in hrefs}
-        return stream_to_zip(self._get_session(), members, save_path)
+        return {f"{item['id']}/{posixpath.basename(h)}": h for h in hrefs}

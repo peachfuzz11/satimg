@@ -640,6 +640,34 @@ archive — see
 [Opening a product](#opening-a-product) for reading its metadata straight
 off the archive, or extracting it for pixel access.
 
+### Streaming instead of downloading
+
+The open-data catalogues (Umbra, Capella, ICEYE, Vantor, Maxar, Planet and
+Satellogic) serve cloud-optimised GeoTIFFs from public buckets, so a product
+needn't be downloaded to be read. `connector.open(item)` returns the same
+`Product` as `satimg.open` on the downloaded folder, but GDAL reads its
+rasters over HTTP range requests -- only the tiles a window touches, a few
+requests each -- and nothing is written to disk:
+
+```python
+connector = get_connector("capella-gec")
+items = connector.search(geojson=aoi, start_datetime=start, stop_datetime=stop)
+
+with connector.open(items[0]) as product:            # a 22,000 x 22,000 px scene
+    for patch in product.patches_at([(11_000, 11_000)], size=512):
+        ...                                           # a few seconds, a few MB
+```
+
+Everything works as on a local product (`raw`, `visual`, `patches`,
+`metadata`, `transformer`, ...). A window costs network round trips, so
+read what you need in few, larger windows rather than many small ones, and
+prefer `visual_overview(factor)` for a zoomed-out view. For reading a whole
+scene, or a slow link, download it. The same `Product` can be built from any
+`Source` -- `satimg.open(RemoteSource({"<name>/<file>": url, ...}))`.
+
+The other archives (Copernicus, USGS, ASF) need an account to read their
+files, so they have no `open`; download them.
+
 ## Land, wind farms, ports, platforms and fish farms
 
 Every mask answers `mask.contains(lat, lon)` for matching `lat`/`lon` points

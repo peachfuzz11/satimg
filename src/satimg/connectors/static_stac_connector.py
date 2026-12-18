@@ -29,6 +29,7 @@ import requests
 import shapely.geometry
 
 from satimg.connectors.connector import Connector
+from satimg.connectors.connector_utils import stream_to_zip
 from satimg.connectors.static_stac_utils import absolute_assets, link_period, overlaps, parse_datetime, utc
 from satimg.geojson import geometry_of
 
@@ -80,6 +81,30 @@ class StaticSTACConnector(Connector, abc.ABC):
         alone tells -- so a search skips items outside its time range
         without fetching them; ``None``, fetch and check, by default."""
         return None
+
+    def _members(self, item: dict) -> dict[str, str | bytes]:
+        """The files of ``item``'s product folder as ``{"<product name>/<file>":
+        url, or the content as bytes}`` -- what :meth:`download` zips and
+        :meth:`open` reads in place. A subclass implements this."""
+        raise NotImplementedError(f"{type(self).__name__} does not say which files make up a product")
+
+    def download(self, item: dict, save_path: str) -> str:
+        """Zip the product's files (see :meth:`_members`) to ``save_path``,
+        as ``<product name>/<file>``."""
+        members = self._members(item)
+        logger.info("downloading %s -> %s", item["id"], save_path)
+        return stream_to_zip(self._get_session(), members, save_path)
+
+    def open(self, item: dict):
+        """The product of ``item``, streamed: its rasters are read from the
+        bucket by HTTP range requests, only the windows a read touches, and
+        nothing is written to disk. Same as ``satimg.open`` on the folder
+        :meth:`download` makes, only each read costs a few requests. Use
+        ``with`` to release its handles."""
+        from satimg.product import open as open_product
+        from satimg.source.remote_source import RemoteSource
+
+        return open_product(RemoteSource(self._members(item), self._get_session()))
 
     def _normalise(self, item: dict, href: str) -> dict:
         """The item as search returns it, once fetched from ``href`` and its

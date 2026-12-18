@@ -158,7 +158,7 @@ def test_download_zips_the_collect(tmp_path, monkeypatch):
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.products.umbra.gec.umbra_gec_connector.stream_to_zip", stream_to_zip)
+    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", stream_to_zip)
     connector.download(fx.STAC, str(tmp_path / "c.zip"))
     assert fetched == {
         f"{folder}/{folder}_GEC.tif": f"https://umbra-open-data-catalog.s3.amazonaws.com/x/{folder}/{folder}_GEC.tif",

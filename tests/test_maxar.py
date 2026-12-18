@@ -117,6 +117,6 @@ def test_download_takes_the_image_and_the_item(tmp_path, monkeypatch, item):
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.products.vantor.visual.vantor_visual_connector.stream_to_zip", stream_to_zip)
+    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", stream_to_zip)
     MaxarVisualConnector().download(item, str(tmp_path / "t.zip"))
     assert set(fetched) == {f"{NAME}/{NAME}.json", f"{NAME}/10300100D0965E00-visual.tif"}
