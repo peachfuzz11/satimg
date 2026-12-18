@@ -84,19 +84,29 @@ def _burst_starts(timing: dict) -> list[float]:
     return [(t - t0).total_seconds() / dt for t in timing["burst_times"]]
 
 
-def build_transformer(points: list[dict], timing: dict) -> BurstTransformer:
+def build_transformer(points: list[dict], timing: dict, deburst: bool = False):
     """The geolocation grid as the product ships it (each point at its own
-    ``height``), placed in the burst-stacked image."""
-    return BurstTransformer(
-        _build_transformer(_line_times(points, timing)), _burst_starts(timing), timing["lines"]
-    )
+    ``height``), placed in the image: the burst-stacked one, or with ``deburst`` the coalesced one, where a line's
+    row is its line-time and the grid is a plain
+    :class:`~satimg.transform.gcp_transformer.GCPTransformer`."""
+    timed = _build_transformer(_line_times(points, timing))
+    return timed if deburst else BurstTransformer(timed, _burst_starts(timing), timing["lines"])
 
 
-def build_sea_level_transformer(points: list[dict], range_pixel_spacing: float, timing: dict) -> BurstTransformer:
+def build_sea_level_transformer(points: list[dict], range_pixel_spacing: float, timing: dict, deburst: bool = False):
     """For a target on the sea surface (see
     :func:`~satimg.products.sentinel1.grd.sentinel1_grd_parsing.build_sea_level_transformer`),
-    the slant-range layover moving each point's sample."""
-    return BurstTransformer(
-        _build_sea_level_transformer(_line_times(points, timing), range_pixel_spacing, ground_range=False),
-        _burst_starts(timing), timing["lines"],
-    )
+    the slant-range layover moving each point's sample. ``deburst`` as in :func:`build_transformer`."""
+    timed = _build_sea_level_transformer(_line_times(points, timing), range_pixel_spacing, ground_range=False)
+    return timed if deburst else BurstTransformer(timed, _burst_starts(timing), timing["lines"])
+
+
+def burst_starts(timing: dict) -> list[float]:
+    """Each burst's first line in line-times from the first burst's start."""
+    return _burst_starts(timing)
+
+
+def line_time_points(points: list[dict], timing: dict) -> list[dict]:
+    """The grid ``points`` with each ``row`` in line-times from the first burst's start: the rows of the coalesced
+    image."""
+    return _line_times(points, timing)

@@ -28,8 +28,11 @@ HEIGHT = LINES_PER_BURST * BURSTS
 RANGE_SPACING, AZIMUTH_SPACING = 2.3, 14.1
 START = datetime.datetime(2026, 8, 1, 6, 10, 10)
 STOP = datetime.datetime(2026, 8, 1, 6, 10, 37)
-#: (row, col) of the bright target in IW1
+#: (row, col) of the bright target in IW1 (in the stacked image)
 SHIP = (450, 512)
+#: a second target, in the overlap of the first two bursts: the stacked image holds it twice, as imaged in burst 0
+#: (line 285) and in burst 1 (line 15 of it, stacked line 315) at the same time
+OVERLAP_SHIPS = ((285, 300), (LINES_PER_BURST + 15, 300))
 SEA_POWER, SHIP_POWER = 32.0, 90_000.0  # DN squared
 
 EPSG = 32633
@@ -62,6 +65,11 @@ def utm(row, col):
     with the sample."""
     return tuple(numpy.array([X0, Y0]) + line_time(row) * DY_PER_ROW * _ALONG + col * DX_PER_COL * _ACROSS)
 
+
+#: the coalesced image: line ``k`` is at line-time ``k`` from the first burst's start
+DEBURSTED_HEIGHT = (BURSTS - 1) * (LINES_PER_BURST - OVERLAP) + LINES_PER_BURST
+SHIP_DEBURSTED = (int(line_time(SHIP[0])), SHIP[1])
+OVERLAP_SHIP_DEBURSTED = (int(line_time(OVERLAP_SHIPS[0][0])), OVERLAP_SHIPS[0][1])
 
 CENTRE_UTM = utm((HEIGHT - 1) / 2, (WIDTH - 1) / 2)
 TARGET = tuple(reversed(Transformer.from_crs(EPSG, 4326, always_xy=True).transform(*CENTRE_UTM)))
@@ -130,7 +138,8 @@ def _annotation(col_offset: int) -> str:
 def _image(swath: str, pol: str) -> numpy.ndarray:
     power = numpy.full((HEIGHT, WIDTH), SEA_POWER if pol == "vv" else SEA_POWER / 16)
     if swath == "IW1":
-        power[SHIP[0] - 1: SHIP[0] + 2, SHIP[1] - 1: SHIP[1] + 2] = SHIP_POWER if pol == "vv" else SHIP_POWER / 10
+        for row, col in (SHIP, *OVERLAP_SHIPS):
+            power[row - 1: row + 2, col - 1: col + 2] = SHIP_POWER if pol == "vv" else SHIP_POWER / 10
     for burst in range(BURSTS):
         power[burst * LINES_PER_BURST, :] = 0.0  # a burst's first line is not valid
     amplitude = numpy.sqrt(power / 2)
