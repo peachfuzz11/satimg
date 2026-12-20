@@ -18,6 +18,7 @@ import json
 import logging
 import posixpath
 
+from satimg.connectors.connector_utils import stream_to_zip
 from satimg.connectors.static_stac_connector import StaticSTACConnector
 from satimg.products.satellogic.l1.satellogic_l1_parsing import footprint_from_name
 
@@ -34,7 +35,7 @@ class SatellogicL1Connector(StaticSTACConnector):
         """The tile's area, from the id its item's file name starts with."""
         return footprint_from_name(posixpath.basename(href))
 
-    def _members(self, item: dict) -> dict:
+    def download(self, item: dict, save_path: str) -> str:
         """Zip the TOA and visual images, the quick-look and the item itself
         to ``save_path``, as ``<tile id>/<file>`` -- a few hundred KB."""
         name = item["id"]
@@ -43,4 +44,5 @@ class SatellogicL1Connector(StaticSTACConnector):
             if key in item["assets"]:
                 href = item["assets"][key]["href"]
                 members[f"{name}/{posixpath.basename(href)}"] = href
-        return members
+        logger.info("downloading %s -> %s", name, save_path)
+        return stream_to_zip(self._get_session(), members, save_path)

@@ -380,7 +380,7 @@ class Product(abc.ABC):
 
 def open(path: "str | Source") -> Product:
     """Open ``path`` (or a ready :class:`~satimg.source.source.Source`, e.g. a
-    :class:`~satimg.source.remote_source.RemoteSource`), returning the matching :class:`Product`.
+    :class:`~satimg.source.zarr_source.ZarrSource`), returning the matching :class:`Product`.
 
     ``path`` may be a product directory or a zip archive -- resolved to a
     :class:`~satimg.source.source.Source` by the

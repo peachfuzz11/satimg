@@ -642,31 +642,11 @@ off the archive, or extracting it for pixel access.
 
 ### Streaming instead of downloading
 
-The open-data catalogues (Umbra, Capella, ICEYE, Vantor, Maxar, Planet and
-Satellogic) serve cloud-optimised GeoTIFFs from public buckets, so a product
-needn't be downloaded to be read. `connector.open(item)` returns the same
-`Product` as `satimg.open` on the downloaded folder, but GDAL reads its
-rasters over HTTP range requests -- only the tiles a window touches, a few
-requests each -- and nothing is written to disk:
-
-```python
-connector = get_connector("capella-gec")
-items = connector.search(geojson=aoi, start_datetime=start, stop_datetime=stop)
-
-with connector.open(items[0]) as product:            # a 22,000 x 22,000 px scene
-    for patch in product.patches_at([(11_000, 11_000)], size=512):
-        ...                                           # a few seconds, a few MB
-```
-
-Everything works as on a local product (`raw`, `visual`, `patches`,
-`metadata`, `transformer`, ...). A window costs network round trips, so
-read what you need in few, larger windows rather than many small ones, and
-prefer `visual_overview(factor)` for a zoomed-out view. For reading a whole
-scene, or a slow link, download it. The same `Product` can be built from any
-`Source` -- `satimg.open(RemoteSource({"<name>/<file>": url, ...}))`.
-
-Sentinel-1 GRD and Sentinel-2 L1C stream too, from ESA's EOPF Zarr copy of
-the products (the EOPF Sentinel Zarr Samples service) -- no account needed:
+A Sentinel-1 GRD or Sentinel-2 L1C needn't be downloaded to be read:
+`connector.open(item)` returns the same `Product` as `satimg.open` on the
+downloaded folder, but reads it in place -- only the chunks a window touches are
+fetched and nothing is written to disk. It reads ESA's EOPF Zarr copy of the
+products (the EOPF Sentinel Zarr Samples service) -- no account needed:
 
 ```python
 with get_connector("sentinel-1-grd").open(items[0]) as product:
@@ -690,8 +670,8 @@ Three differences:
   bands or for `thumbnail()` (which reads every chunk, there being no
   overviews).
 
-Every other source -- Sentinel-3, Landsat, NISAR, VIIRS, MODIS, Sentinel-1 via
-ASF -- has no `open`: download them. (Landsat, NISAR and the Data Space's S3
+Every other source -- the commercial and open-data ones, Sentinel-3, Landsat,
+NISAR, VIIRS, MODIS, Sentinel-1 via ASF -- has no `open`: download them. (Landsat, NISAR and the Data Space's S3
 store need an account to read in place; that was not verified against the live
 archives, so it is not offered.)
 

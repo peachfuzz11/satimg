@@ -115,7 +115,7 @@ def test_download_takes_image_quick_look_and_item(tmp_path, monkeypatch, item):
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", stream_to_zip)
+    monkeypatch.setattr("satimg.products.vantor.visual.vantor_visual_connector.stream_to_zip", stream_to_zip)
     VantorVisualConnector().download(item, str(tmp_path / "v.zip"))
     assert set(fetched) == {f"{NAME}/{NAME}.json", f"{NAME}/{NAME}.tif", f"{NAME}/{NAME}.jpg"}
     assert json.loads(fetched[f"{NAME}/{NAME}.json"]) == item

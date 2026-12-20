@@ -111,7 +111,7 @@ def test_download_takes_toa_visual_quick_look_and_item(tmp_path, monkeypatch, it
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", stream_to_zip)
+    monkeypatch.setattr("satimg.products.satellogic.l1.satellogic_l1_connector.stream_to_zip", stream_to_zip)
     SatellogicL1Connector().download(item, str(tmp_path / "s.zip"))
     names = {f"{NAME}/{NAME}_{s}" for s in ("metadata.json", "TOA.tif", "VISUAL.tif", "thumbnail.png")}
     assert set(fetched) == names

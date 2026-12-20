@@ -156,7 +156,7 @@ def test_download_takes_visual_mask_quick_look_and_item(tmp_path, monkeypatch, i
         fetched.update(members)
         return save_path
 
-    monkeypatch.setattr("satimg.connectors.static_stac_connector.stream_to_zip", fake)
+    monkeypatch.setattr("satimg.products.planet.ortho.planet_ortho_connector.stream_to_zip", fake)
     # the saved item is as search returned it: asset hrefs made absolute
     # (the catalogue's are relative, and this item has no self link)
     found = item

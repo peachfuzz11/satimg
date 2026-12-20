@@ -19,6 +19,7 @@ import json
 import logging
 import posixpath
 
+from satimg.connectors.connector_utils import stream_to_zip
 from satimg.connectors.static_stac_connector import StaticSTACConnector
 from satimg.products.planet.ortho.planet_ortho_parsing import ANALYTIC, NAME
 
@@ -47,9 +48,9 @@ class PlanetOrthoConnector(StaticSTACConnector):
         and it holds scenes from months before it."""
         return None
 
-    def _members(self, item: dict) -> dict:
-        """The visual image, the usable-data mask, the quick-look, the
-        analytic image if asked for, and the item itself, as
+    def download(self, item: dict, save_path: str) -> str:
+        """Zip the visual image, the usable-data mask, the quick-look, the
+        analytic image if asked for, and the item itself to ``save_path``, as
         ``<scene id>/<file>``."""
         name = item["id"]
         assets = item["assets"]
@@ -61,4 +62,5 @@ class PlanetOrthoConnector(StaticSTACConnector):
             if key in assets:
                 href = assets[key]["href"]
                 members[f"{name}/{posixpath.basename(href)}"] = href
-        return members
+        logger.info("downloading %s -> %s", name, save_path)
+        return stream_to_zip(self._get_session(), members, save_path)

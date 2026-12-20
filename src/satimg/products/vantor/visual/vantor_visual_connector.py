@@ -17,6 +17,7 @@ import json
 import logging
 import posixpath
 
+from satimg.connectors.connector_utils import stream_to_zip
 from satimg.connectors.static_stac_connector import StaticSTACConnector
 
 logger = logging.getLogger(__name__)
@@ -33,13 +34,15 @@ class VantorVisualConnector(StaticSTACConnector):
         holds images from long before it."""
         return None
 
-    def _members(self, item: dict) -> dict:
-        """The visual image (hundreds of MB for a whole strip), its
-        quick-look and the item itself, as ``<collect id>/<file>``."""
+    def download(self, item: dict, save_path: str) -> str:
+        """Zip the visual image (hundreds of MB for a whole strip), its
+        quick-look and the item itself to ``save_path``, as
+        ``<collect id>/<file>``."""
         name = item["id"]
         members = {f"{name}/{name}.json": json.dumps(item).encode()}
         for key in ("visual", "thumbnail"):
             if key in item["assets"]:
                 href = item["assets"][key]["href"]
                 members[f"{name}/{posixpath.basename(href)}"] = href
-        return members
+        logger.info("downloading %s -> %s", name, save_path)
+        return stream_to_zip(self._get_session(), members, save_path)
