@@ -22,7 +22,7 @@ from rasterio.crs import CRS
 from satimg.geoid import geoid_height
 from satimg.metadata.grids import grid_from_points
 from satimg.readers.zarr_raster import ZarrRaster
-from satimg.source.source import Source
+from satimg.source.source import ProductHandle, Source
 from satimg.source.zarr_source import ZarrSource
 from satimg.transform.gcp_transformer import GCPTransformer
 
@@ -142,7 +142,7 @@ def _zarr_time(store_array, values) -> numpy.ndarray:
     return numpy.datetime64(epoch, "us") + numpy.asarray(values).astype(f"timedelta64[{ {'seconds': 's', 'microseconds': 'us'}[unit] }]")
 
 
-def read(source: Source) -> tuple[dict, list[dict], dict, tuple[int, int], dict[str, str]]:
+def read(source: ProductHandle) -> tuple[dict, list[dict], dict, tuple[int, int], dict[str, str]]:
     """``(meta, points, attrs, shape, measurements)`` of the product in
     ``source``, whatever its format: ``meta`` has ``timestamp`` and
     ``footprint``; ``points``, ``attrs`` and ``shape`` are

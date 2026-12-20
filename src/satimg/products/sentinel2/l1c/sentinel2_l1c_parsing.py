@@ -22,7 +22,7 @@ from rasterio.transform import Affine
 
 from satimg.metadata.grids import fill_nan_nearest, regular_axis
 from satimg.readers.zarr_raster import ZarrRaster
-from satimg.source.source import Source
+from satimg.source.source import ProductHandle, Source
 from satimg.source.zarr_source import ZarrSource
 
 #: spacing of the MTD_TL.xml angle grids, metres.
@@ -195,7 +195,7 @@ def _true_colour(da):
     return (refl * (255 / _TCI_FULL_SCALE) + 0.5).clip(0, 255).astype("uint8")
 
 
-def read(source: Source) -> tuple[dict, dict]:
+def read(source: ProductHandle) -> tuple[dict, dict]:
     """``(meta, tl)`` of the product in ``source``, whatever its format: what
     :func:`parse_mtd` and :func:`parse_tl` give."""
     if isinstance(source, ZarrSource):

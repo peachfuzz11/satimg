@@ -62,7 +62,7 @@ from satimg.metadata.patch_meta import PatchMeta
 from satimg.patch import Patch
 from satimg.readers.raster import CHUNK_PX, keep_open, overview_factors
 from satimg.scene_geometry import SceneGeometry
-from satimg.source.source import Source
+from satimg.source.source import ProductHandle
 from satimg.tiling import read_window
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -74,7 +74,7 @@ logger = logging.getLogger(__name__)
 
 
 class Product(abc.ABC):
-    def __init__(self, source: Source):
+    def __init__(self, source: ProductHandle):
         self._source = source
         self._path = source.path
         #: visual_overview's views, by factor
@@ -378,8 +378,8 @@ class Product(abc.ABC):
         return bbox(self.footprint)
 
 
-def open(path: "str | Source") -> Product:
-    """Open ``path`` (or a ready :class:`~satimg.source.source.Source`, e.g. a
+def open(path: "str | ProductHandle") -> Product:
+    """Open ``path`` (or a ready :class:`~satimg.source.source.ProductHandle`, e.g. a
     :class:`~satimg.source.zarr_source.ZarrSource`), returning the matching :class:`Product`.
 
     ``path`` may be a product directory or a zip archive -- resolved to a
@@ -397,7 +397,7 @@ def open(path: "str | Source") -> Product:
     from satimg.registry import resolve  # deferred: registry imports Product
     from satimg.source.source_factory import open_source
 
-    source = path if isinstance(path, Source) else open_source(path)
+    source = path if isinstance(path, ProductHandle) else open_source(path)
     cls = resolve(source.name)
     logger.debug("opened %s as %s", path, cls.__name__)
     return cls(source)

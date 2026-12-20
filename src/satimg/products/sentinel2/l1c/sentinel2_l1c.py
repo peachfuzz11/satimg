@@ -10,7 +10,7 @@ from satimg.products.sentinel2.l1c import sentinel2_l1c_parsing
 from satimg.readers.raster import CHUNK_PX, keep_open, merge_bands, open_band
 from satimg.readers.thumbnail import load_thumbnail, thumbnail_from_visual
 from satimg.registry import register
-from satimg.source.source import Source
+from satimg.source.source import ProductHandle
 from satimg.tiling import as_band_yx, label_bands
 from satimg.transform.affine_transformer import AffineTransformer
 
@@ -27,7 +27,7 @@ class Sentinel2L1C(Product):
     def scene_key(cls, name: str) -> str | None:
         return sentinel2_l1c_parsing.scene_key(name)
 
-    def __init__(self, source: Source):
+    def __init__(self, source: ProductHandle):
         super().__init__(source)
         self._meta, self._tl = sentinel2_l1c_parsing.read(self._source)
         self._timestamp = self._tl["timestamp"]

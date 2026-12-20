@@ -17,7 +17,7 @@ from satimg.readers.thumbnail import load_thumbnail, thumbnail_from_visual
 from satimg.registry import register
 from satimg.sar_orbit_geometry import SAROrbitGeometry
 from satimg.sar_product import SARProduct
-from satimg.source.source import Source
+from satimg.source.source import ProductHandle
 from satimg.tiling import as_band_yx, label_bands
 
 
@@ -40,7 +40,7 @@ class Sentinel1GRD(SARProduct):
     def scene_key(cls, name: str) -> str | None:
         return sentinel1_grd_parsing.scene_key(name)
 
-    def __init__(self, source: Source):
+    def __init__(self, source: ProductHandle):
         super().__init__(source)
         meta, points, attrs, shape, self._measurements = sentinel1_grd_parsing.read(self._source)
         self._timestamp = meta["timestamp"]

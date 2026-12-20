@@ -13,12 +13,10 @@ import abc
 from typing import BinaryIO
 
 
-class Source(abc.ABC):
-    """Read access to one product's files, wherever they are stored."""
-
-    #: ``True`` for a real, already-extracted directory; ``False`` for an
-    #: archive never written to disk.
-    is_directory: bool
+class ProductHandle(abc.ABC):
+    """What a :class:`~satimg.product.Product` needs of where it comes from: an
+    identity and something to release. A source that is not a set of files (a
+    Zarr store) is just this; one that is, is a :class:`Source`."""
 
     @property
     @abc.abstractmethod
@@ -29,9 +27,22 @@ class Source(abc.ABC):
     @property
     @abc.abstractmethod
     def path(self) -> str:
-        """The product directory, or just :attr:`name` when
-        :attr:`is_directory` is ``False`` -- build raster paths with
-        :meth:`raster_path`, never against this."""
+        """The product directory, or just :attr:`name` for a source that has
+        none -- build raster paths with :meth:`Source.raster_path`, never
+        against this."""
+
+    def close(self) -> None:
+        """Release whatever this handle itself opened (nothing, for a plain
+        directory). Called by :meth:`~satimg.product.Product._close`;
+        idempotent."""
+
+
+class Source(ProductHandle):
+    """Read access to one product's files, wherever they are stored."""
+
+    #: ``True`` for a real, already-extracted directory; ``False`` for an
+    #: archive never written to disk.
+    is_directory: bool
 
     @abc.abstractmethod
     def find_file(self, filename: str) -> str | None:
@@ -60,8 +71,3 @@ class Source(abc.ABC):
     @abc.abstractmethod
     def exists(self, relpath: str) -> bool:
         """Whether ``relpath`` names a file under the root."""
-
-    def close(self) -> None:
-        """Release whatever this source itself opened (nothing, for a plain
-        directory). Called by :meth:`~satimg.product.Product._close`;
-        idempotent."""
