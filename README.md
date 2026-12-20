@@ -389,7 +389,8 @@ being a time. `deburst=False` gives the stacked image, where the transformer (`B
 in the burst whose middle is nearest. `footprint` is the whole product's. `satimg.open` reads the
 whole product as one image by default (`product.swath == "IW1+IW2+IW3"`): the deburst swaths merged, lazily, each placed
 by its own first line and first sample (rounded to the nearest, so nothing is resampled), and where neighbours overlap
-in range the seam is the middle of the overlap. It reads and patches like any other product (`raw`, `visual`,
+in range the seam is the middle of the samples that hold data in both (each swath is zero-padded at its ends, so that is far less than
+the whole overlap). It reads and patches like any other product (`raw`, `visual`,
 `patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude and power only), and the
 transformer and metadata are on the merged lines and samples. `swath="IW2"` (or `deswath=False`) reads one swath
 instead; `deswath=True` needs `deburst=True` and takes no `swath=`. If a product's swaths cannot share a grid (their line
