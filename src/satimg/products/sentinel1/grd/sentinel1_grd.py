@@ -13,7 +13,7 @@ import xarray
 from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.grd import sentinel1_grd_parsing
 from satimg.readers.raster import keep_open, merge_bands
-from satimg.readers.thumbnail import load_thumbnail
+from satimg.readers.thumbnail import load_thumbnail, thumbnail_from_visual
 from satimg.registry import register
 from satimg.sar_orbit_geometry import SAROrbitGeometry
 from satimg.sar_product import SARProduct
@@ -42,13 +42,9 @@ class Sentinel1GRD(SARProduct):
 
     def __init__(self, source: Source):
         super().__init__(source)
-        meta = sentinel1_grd_parsing.read_manifest(self._source)
+        meta, points, attrs, shape, self._measurements = sentinel1_grd_parsing.read(self._source)
         self._timestamp = meta["timestamp"]
         self._footprint = meta["footprint"]
-        annotation = sentinel1_grd_parsing.annotation_file(self._source)
-        points, attrs, shape = sentinel1_grd_parsing.read_geolocation(
-            self._source, annotation, self._timestamp
-        )
         self._points = points
         self._geometry = SAROrbitGeometry(
             sentinel1_grd_parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"]),
@@ -66,16 +62,6 @@ class Sentinel1GRD(SARProduct):
     def mode(self) -> str:
         m = re.search(r"_(IW|EW)_", os.path.basename(self._path))
         return m.group(1) if m else "IW"
-
-    @cached_property
-    def _measurements(self) -> dict[str, str]:
-        """Each measurement raster's path to its polarisation, in band order."""
-        pols = {}
-        for f in self._source.listdir("measurement"):
-            m = re.search(r"-(vv|vh|hh|hv)-", f)
-            if m:
-                pols[self._source.raster_path(f"measurement/{f}")] = m.group(1)
-        return {f: pols[f] for f in sorted(pols, key=lambda f: sentinel1_grd_parsing.POL_ORDER[pols[f]])}
 
     def _open_raw(self, tile: int | tuple[int, int], overview: int = 1) -> xarray.DataArray:
         merged = merge_bands(list(self._measurements), tile=tile, overview=overview)
@@ -104,4 +90,5 @@ class Sentinel1GRD(SARProduct):
             relpath = f"preview/{name}"
             if self._source.exists(relpath):
                 return load_thumbnail(self._source, relpath, greyscale=True)
-        raise FileNotFoundError(f"no preview image under {self._source.name}")
+        # no preview shipped
+        return thumbnail_from_visual(self.visual_overview(self.visual_overviews[-1]))

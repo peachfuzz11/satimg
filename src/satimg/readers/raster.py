@@ -8,6 +8,7 @@ import rasterio
 import rioxarray
 import xarray
 
+from satimg.readers.zarr_raster import OVERVIEWS, ZarrRaster, open_zarr_band
 from satimg.tiling import as_band_yx, label_bands
 
 
@@ -24,9 +25,11 @@ def keep_open(view: xarray.DataArray, source: xarray.DataArray) -> xarray.DataAr
 
 
 def open_band(path: str, overview: int = 1) -> xarray.DataArray:
-    """``path`` opened lazily -- at full resolution, or at its own
-    ``overview``-times decimated overview level (a ``ValueError`` if it has
-    none)."""
+    """``path`` -- a GDAL path, or a :class:`~satimg.readers.zarr_raster.ZarrRaster`
+    -- opened lazily at full resolution, or at its own ``overview``-times
+    decimated overview level (a ``ValueError`` if it has none)."""
+    if isinstance(path, ZarrRaster):
+        return open_zarr_band(path, overview)
     if overview == 1:
         return rioxarray.open_rasterio(path)
     with rasterio.open(path) as src:
@@ -34,6 +37,14 @@ def open_band(path: str, overview: int = 1) -> xarray.DataArray:
     if overview not in factors:
         raise ValueError(f"{path} has no {overview}x overview, only {factors}")
     return rioxarray.open_rasterio(path, OVERVIEW_LEVEL=factors.index(overview))
+
+
+def overview_factors(path) -> set[int]:
+    """The decimation factors ``path`` offers besides 1."""
+    if isinstance(path, ZarrRaster):
+        return set(OVERVIEWS)
+    with rasterio.open(path) as src:
+        return set(src.overviews(1))
 
 
 #: The one default dask chunk size (pixels) satimg falls back to wherever it
@@ -117,5 +128,7 @@ def open_rgb(path: str, tile: int | tuple[int, int] = CHUNK_PX, overview: int = 
 def raster_grid(path: str) -> tuple:
     """``(transform, crs, (height, width))`` of the raster at ``path``, from
     its header alone -- no pixel read."""
+    if isinstance(path, ZarrRaster):
+        raise NotImplementedError("a Zarr raster carries no georeferencing of its own")
     with rasterio.open(path) as src:
         return src.transform, src.crs, (src.height, src.width)

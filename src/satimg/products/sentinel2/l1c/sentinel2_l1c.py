@@ -8,7 +8,7 @@ from satimg.metadata.metadata import Metadata
 from satimg.product import Product
 from satimg.products.sentinel2.l1c import sentinel2_l1c_parsing
 from satimg.readers.raster import CHUNK_PX, keep_open, merge_bands, open_band
-from satimg.readers.thumbnail import load_thumbnail
+from satimg.readers.thumbnail import load_thumbnail, thumbnail_from_visual
 from satimg.registry import register
 from satimg.source.source import Source
 from satimg.tiling import as_band_yx, label_bands
@@ -29,8 +29,7 @@ class Sentinel2L1C(Product):
 
     def __init__(self, source: Source):
         super().__init__(source)
-        self._meta = sentinel2_l1c_parsing.parse_mtd(self._source)
-        self._tl = sentinel2_l1c_parsing.parse_tl(self._source)
+        self._meta, self._tl = sentinel2_l1c_parsing.read(self._source)
         self._timestamp = self._tl["timestamp"]
         self._footprint = self._meta["footprint"]
         self._gsd = sentinel2_l1c_parsing.BAND_GSD_M[self._meta["band_names"][1]]
@@ -84,5 +83,7 @@ class Sentinel2L1C(Product):
         return self._tl["pixel_shapes"][self._gsd][1]
 
     def thumbnail(self):
-        name = next(o for o in self._source.listdir() if o.endswith("-ql.jpg"))
+        name = next((o for o in self._source.listdir() if o.endswith("-ql.jpg")), None)
+        if name is None:  # no quick-look shipped
+            return thumbnail_from_visual(self.visual_overview(self.visual_overviews[-1]))
         return load_thumbnail(self._source, name)

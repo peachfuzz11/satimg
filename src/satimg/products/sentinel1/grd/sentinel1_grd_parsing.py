@@ -21,7 +21,9 @@ from rasterio.crs import CRS
 
 from satimg.geoid import geoid_height
 from satimg.metadata.grids import grid_from_points
+from satimg.readers.zarr_raster import ZarrRaster
 from satimg.source.source import Source
+from satimg.source.zarr_source import ZarrSource
 from satimg.transform.gcp_transformer import GCPTransformer
 
 #: measurement-file polarisation -> sort order (co-pol before cross-pol).
@@ -132,6 +134,85 @@ def read_geolocation(
         int(root.findtext(".//numberOfSamples")),
     )
     return points, attrs, shape
+
+
+def _zarr_time(store_array, values) -> numpy.ndarray:
+    """``values`` of an EOPF time array as absolute ``datetime64[us]``: the
+    array stores integers with a CF ``units`` of ``"<unit> since <epoch>"``."""
+    unit, epoch = store_array.attrs["units"].split(" since ")
+    return numpy.datetime64(epoch, "us") + numpy.asarray(values).astype(f"timedelta64[{ {'seconds': 's', 'microseconds': 'us'}[unit] }]")
+
+
+def read(source: Source) -> tuple[dict, list[dict], dict, tuple[int, int], dict[str, str]]:
+    """``(meta, points, attrs, shape, measurements)`` of the product in
+    ``source``, whatever its format: ``meta`` has ``timestamp`` and
+    ``footprint``; ``points``, ``attrs`` and ``shape`` are
+    :func:`read_geolocation`'s; ``measurements`` maps each measurement raster
+    (a GDAL path, or a Zarr raster) to its polarisation, in band order."""
+    if isinstance(source, ZarrSource):
+        meta, points, attrs, shape, rasters = read_zarr(source)
+        pols = {raster: pol for pol, raster in rasters.items()}
+    else:
+        meta = read_manifest(source)
+        points, attrs, shape = read_geolocation(source, annotation_file(source), meta["timestamp"])
+        pols = {}
+        for f in source.listdir("measurement"):
+            m = re.search(r"-(vv|vh|hh|hv)-", f)
+            if m:
+                pols[source.raster_path(f"measurement/{f}")] = m.group(1)
+    return meta, points, attrs, shape, {r: pols[r] for r in sorted(pols, key=lambda r: POL_ORDER[pols[r]])}
+
+
+def read_zarr(source: ZarrSource) -> tuple[dict, list[dict], dict, tuple[int, int], dict[str, ZarrRaster]]:
+    """What :func:`read_manifest` and :func:`read_geolocation` give from a SAFE,
+    taken from the EOPF Zarr store, plus each polarisation's measurement raster
+    (pol -> :class:`~satimg.readers.zarr_raster.ZarrRaster`, in no set order)."""
+    store = source.store
+    stac = store.attrs()["stac_discovery"]
+    props = stac["properties"]
+    meta = {
+        "timestamp": datetime.datetime.fromisoformat(props["datetime"].rstrip("Z")),
+        "footprint": {"type": "Feature", "geometry": stac["geometry"]},
+    }
+    groups = {m[1].lower(): g for g in store.children() if (m := re.search(r"_(VV|VH|HH|HV)$", g))}
+    if not groups:
+        raise FileNotFoundError(f"no polarisation group in {source.name}")
+    measurements = {pol: ZarrRaster([store.array(f"{g}/measurements/grd")]) for pol, g in groups.items()}
+    group = groups[min(groups, key=POL_ORDER.get)]
+    shape = measurements[min(groups, key=POL_ORDER.get)].shape
+
+    gcp = f"{group}/conditions/gcp"
+    rows, cols = store.array(f"{gcp}/line")[:], store.array(f"{gcp}/pixel")[:]
+    fields = {
+        "latitude": "latitude", "longitude": "longitude", "height": "height",
+        "incidence_angle": "incidence_angle", "elevation_angle": "elevation_angle",
+        "slant_range_time": "slant_range_time_gcp",
+    }
+    grids = {name: store.array(f"{gcp}/{array}")[:] for name, array in fields.items()}
+    points = [
+        {"row": int(rows[i]), "col": int(cols[j]), **{name: float(grid[i, j]) for name, grid in grids.items()}}
+        for i in range(len(rows)) for j in range(len(cols))
+    ]
+
+    info = store.attrs(group)["other_metadata"]
+    image = info["image_annotation"]["image_information"]
+    orbit_time = store.array(f"{group}/conditions/orbit/azimuth_time")
+    epoch = numpy.datetime64(meta["timestamp"], "us")
+    times = (_zarr_time(orbit_time, orbit_time[:]) - epoch) / numpy.timedelta64(1, "s")
+    attrs = {
+        "incidence_angle_mid_swath": float(image["incidence_angle_mid_swath"]),
+        "platform_heading": float(info["general_annotation"]["product_information"]["platform_heading"]),
+        "pass": info["general_annotation"]["product_information"]["pass"],
+        "azimuth_pixel_spacing": float(image["azimuth_pixel_spacing"]),
+        "range_pixel_spacing": float(image["range_pixel_spacing"]),
+        "orbit": {
+            "epoch": meta["timestamp"].isoformat() + "Z",
+            "times": [float(t) for t in times],
+            "positions": store.array(f"{group}/conditions/orbit/position")[:].tolist(),
+            "velocities": store.array(f"{group}/conditions/orbit/velocity")[:].tolist(),
+        },
+    }
+    return meta, points, attrs, shape, measurements
 
 
 def build_transformer(points: list[dict]) -> GCPTransformer:

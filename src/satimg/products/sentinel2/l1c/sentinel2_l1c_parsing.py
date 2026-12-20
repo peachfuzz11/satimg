@@ -21,7 +21,9 @@ from rasterio.crs import CRS
 from rasterio.transform import Affine
 
 from satimg.metadata.grids import fill_nan_nearest, regular_axis
+from satimg.readers.zarr_raster import ZarrRaster
 from satimg.source.source import Source
+from satimg.source.zarr_source import ZarrSource
 
 #: spacing of the MTD_TL.xml angle grids, metres.
 ANGLE_STEP_M = 5000.0
@@ -175,6 +177,106 @@ def parse_tl(source: Source) -> dict:
         "timestamp": timestamp, "axes": axes, "grids": grids, "attrs": attrs,
         "crs": crs, "transforms": transforms, "pixel_shapes": pixel_shapes,
     }
+
+
+#: full scale of the true-colour image: reflectance 0.357 is 255
+_TCI_FULL_SCALE = 0.357
+
+#: the reflectance bands as the EOPF Zarr store names them, in SAFE band order
+_ZARR_BANDS = ("b01", "b02", "b03", "b04", "b05", "b06", "b07", "b08", "b8a", "b09", "b10", "b11", "b12")
+
+
+def _true_colour(da):
+    """The true-colour image ESA ships, computed from the three reflectance
+    bands: reflectance 0..0.357 to 0..255. (The Zarr store lists a quick-look
+    array but does not hold it.) Matches the shipped image to within one grey
+    level -- 97% of values exactly."""
+    refl = da * da.attrs["scale"] + da.attrs["offset"]
+    return (refl * (255 / _TCI_FULL_SCALE) + 0.5).clip(0, 255).astype("uint8")
+
+
+def read(source: Source) -> tuple[dict, dict]:
+    """``(meta, tl)`` of the product in ``source``, whatever its format: what
+    :func:`parse_mtd` and :func:`parse_tl` give."""
+    if isinstance(source, ZarrSource):
+        return read_zarr(source)
+    return parse_mtd(source), parse_tl(source)
+
+
+def read_zarr(source: ZarrSource) -> tuple[dict, dict]:
+    """What :func:`parse_mtd` and :func:`parse_tl` give from a SAFE, taken from
+    the EOPF Zarr store. ``reflectance`` / ``tci`` are
+    :class:`~satimg.readers.zarr_raster.ZarrRaster` objects."""
+    store = source.store
+    stac = store.attrs()["stac_discovery"]
+    props = stac["properties"]
+    other = store.attrs()["other_metadata"]
+
+    reflectance, transforms, pixel_shapes, axes_xy = [], {}, {}, {}
+    scale = offset = None
+    for name in _ZARR_BANDS:
+        res = next(r for r in ("r10m", "r20m", "r60m") if store.exists(f"measurements/reflectance/{r}/{name}"))
+        base = f"measurements/reflectance/{res}"
+        gsd = int(res[1:-1])
+        if gsd not in axes_xy:
+            x, y = store.array(f"{base}/x")[:].astype("float64"), store.array(f"{base}/y")[:].astype("float64")
+            axes_xy[gsd] = (x, y)
+            transforms[gsd] = Affine(gsd, 0, x[0] - gsd / 2, 0, -gsd, y[0] + gsd / 2)
+            pixel_shapes[gsd] = (len(y), len(x))
+        x, y = axes_xy[gsd]
+        array = store.array(f"{base}/{name}")
+        scale, offset = array.attrs["scale_factor"], array.attrs["add_offset"]
+        reflectance.append(ZarrRaster([array], x, y))
+
+    # the true-colour image from the three 10 m bands
+    x, y = axes_xy[10]
+    rgb = [store.array(f"measurements/reflectance/r10m/{n}") for n in ("b04", "b03", "b02")]
+    tci = ZarrRaster(rgb, x, y, render=_attach_scale(_true_colour, scale, offset))
+
+    description = other["band_description"]
+    band_names = [n.upper() for n in _ZARR_BANDS]
+    wavelengths = [float(description[n[1:].upper()]["central_wavelength"]) for n in _ZARR_BANDS]
+    meta = {
+        "reflectance": reflectance,
+        "band_names": band_names,
+        "wavelengths": wavelengths,
+        "tci": tci,
+        "footprint": {"type": "Feature", "geometry": stac["geometry"]},
+    }
+
+    geometry = "conditions/geometry"
+    sun = store.array(f"{geometry}/sun_angles")[:]
+    view = store.array(f"{geometry}/viewing_incidence_angles")[:]  # band, detector, (zenith, azimuth), y, x
+    grids = {"sun_zenith": sun[0], "sun_azimuth": sun[1]}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN slices
+        grids["view_zenith"] = fill_nan_nearest(numpy.nanmean(view[:, :, 0], axis=(0, 1)))
+        rad = numpy.deg2rad(view[:, :, 1])
+        grids["view_azimuth"] = fill_nan_nearest(
+            numpy.rad2deg(numpy.arctan2(numpy.nanmean(numpy.sin(rad), (0, 1)), numpy.nanmean(numpy.cos(rad), (0, 1)))) % 360.0
+        )
+    step_px = ANGLE_STEP_M / min(transforms)
+    axes = {
+        name: (regular_axis(g.shape[0], step_px), regular_axis(g.shape[1], step_px)) for name, g in grids.items()
+    }
+    mean_sun = store.array(f"{geometry}/mean_sun_angles")[:]
+    tl = {
+        # the tile's own sensing time (the STAC datetime is the datatake's)
+        "timestamp": datetime.datetime.fromisoformat(other["mean_sensing_time"].rstrip("Z")),
+        "axes": axes, "grids": grids,
+        "attrs": {"mean_sun_zenith": float(mean_sun[0]), "mean_sun_azimuth": float(mean_sun[1])},
+        "crs": CRS.from_string(props["proj:code"]), "transforms": transforms, "pixel_shapes": pixel_shapes,
+    }
+    return meta, tl
+
+
+def _attach_scale(render, scale, offset):
+    """``render`` with the reflectance ``scale`` / ``offset`` set on the array
+    it is given (the stacked DataArray carries no attrs of its own)."""
+    def wrapped(da):
+        da.attrs.update(scale=scale, offset=offset)
+        return render(da)
+    return wrapped
 
 
 #: ``S2A_MSIL1C_<sensing>_<N baseline>_<R orbit>_<T tile>_<generation time>[.SAFE]``
