@@ -26,7 +26,8 @@ def safe(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def product(safe):
-    with satimg.open(str(safe)) as p:
+    """The first swath alone, deburst."""
+    with Sentinel1SLC(open_source(str(safe)), deswath=False) as p:
         yield p
 
 
@@ -73,7 +74,7 @@ def test_a_safe_without_slc_swaths_is_refused(tmp_path):
 
 
 # -- product ------------------------------------------------------------------
-def test_opens_the_first_swath(product):
+def test_opens_the_first_swath_when_not_merging(product):
     assert isinstance(product, Sentinel1SLC)
     assert (product.swath, product.swaths, product.mode) == ("IW1", ["IW1", "IW2"], "IW")
     assert product.shape == (2, fx.DEBURSTED_HEIGHT, fx.WIDTH)
@@ -385,8 +386,16 @@ def test_plan_takes_each_line_from_the_nearest_burst_at_the_nearest_line():
 # -- de-swathing ----------------------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def merged(safe):
-    with Sentinel1SLC(open_source(str(safe)), deswath=True) as p:
+    """What ``satimg.open`` gives: every swath, merged."""
+    with satimg.open(str(safe)) as p:
         yield p
+
+
+def test_the_default_is_every_swath_merged(merged, safe):
+    assert isinstance(merged, Sentinel1SLC) and merged.metadata.attrs["deswath"] is True
+    for kwargs in ({"swath": "IW2"}, {"deburst": False}, {"deswath": False}):
+        with Sentinel1SLC(open_source(str(safe)), **kwargs) as p:
+            assert p.metadata.attrs["deswath"] is False and "+" not in p.swath
 
 
 def test_deswath_is_one_image_of_every_swath(merged):

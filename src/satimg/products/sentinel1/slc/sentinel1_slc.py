@@ -28,14 +28,15 @@ from satimg.tiling import as_band_yx, label_bands
 
 @register(r"^S1[ABCD]_(IW|EW)_SLC__1S[SD][HV]_\d{8}T\d{6}_\d{8}T\d{6}.*\.SAFE$")
 class Sentinel1SLC(SARProduct):
-    """Single-look-complex Sentinel-1, either acquisition mode, one subswath
-    at a time.
+    """Single-look-complex Sentinel-1, either acquisition mode: by default all of its subswaths as one image.
 
-    A SLC is three (IW) or five (EW) subswaths, each its own image in its own
-    slant-range geometry -- they overlap and are not on one grid until
-    they are deburst and merged -- so a ``Sentinel1SLC`` is one of them:
-    :attr:`swaths` lists them, ``swath=`` picks one (the first, ``IW1``
-    or ``EW1``, by default)::
+    A SLC is three (IW) or five (EW) subswaths, each its own image in its own slant-range geometry. By default
+    (``deswath=None``) the reader merges them, deburst, into one continuous image (:attr:`swath` is
+    ``"IW1+IW2+IW3"``): each is placed by its own first line (azimuth time) and first sample (slant-range time),
+    rounded to the nearest, so nothing is resampled, and in the range overlap of two the seam is the middle of it.
+    Lazy, like the deburst; what no swath covers is zero; the phases of different swaths are not aligned.
+    ``swath=`` picks one subswath instead (:attr:`swaths` lists them), as does ``deswath=False`` (the first,
+    ``IW1`` or ``EW1``)::
 
         source = satimg.source.source_factory.open_source(path)
         product = Sentinel1SLC(source, swath="IW2")
@@ -54,11 +55,6 @@ class Sentinel1SLC(SARProduct):
     and power; each target is in it once, the transformer is a plain grid (a line is a time), and the burst edges'
     zeros are gone but for the first line. ``deburst=False`` gives the stacked image, with a
     :class:`~satimg.transform.burst_transformer.BurstTransformer` placing a point in the burst nearest its middle.
-    ``deswath=True`` instead merges every subswath, deburst, into one image (:attr:`swath` is ``"IW1+IW2+IW3"``):
-    each is placed by its own first line (azimuth time) and first sample (slant-range time), rounded to the nearest, so
-    nothing is resampled, and in the range overlap of two the seam is the middle of it. Lazy, like the deburst; what no
-    swath covers is zero; the phases of different swaths are not aligned. It takes no ``swath=`` and needs
-    ``deburst=True``.
     ``visual`` is the usual dB -> sigmoid stretch of the mean power as a single
     greyscale band.
 
@@ -76,8 +72,10 @@ class Sentinel1SLC(SARProduct):
     def scene_key(cls, name: str) -> str | None:
         return parsing.scene_key(name)
 
-    def __init__(self, source: Source, swath: str | None = None, deburst: bool = True, deswath: bool = False):
+    def __init__(self, source: Source, swath: str | None = None, deburst: bool = True, deswath: bool | None = None):
         super().__init__(source)
+        if deswath is None:  # merge, unless one swath was asked for or the stacked image
+            deswath = swath is None and deburst
         self._deburst, self._deswath = deburst, deswath
         self._files = parsing.swath_files(self._source)
         if deswath:

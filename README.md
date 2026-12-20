@@ -369,11 +369,11 @@ of metres above the ellipsoid; ~44 m of ground range over Denmark). `visual`,
 ## Sentinel-1 SLC
 
 A SLC holds three (IW) or five (EW) subswaths, each its own image in slant
-range -- they overlap and share no grid until deburst and merged -- so a
-`Sentinel1SLC` is one subswath, the first by default:
+range; a `Sentinel1SLC` merges them into one image by default, or is one subswath
+when asked for it:
 
 ```python
-product = satimg.open("S1A_IW_SLC__1SDV_..._1234.SAFE")        # IW1
+product = satimg.open("S1A_IW_SLC__1SDV_..._1234.SAFE")        # IW1+IW2+IW3
 product.swaths                                                # ['IW1', 'IW2', 'IW3']
 product = satimg.Sentinel1SLC(open_source(path), swath="IW2")  # satimg.source.source_factory
 product.raw.band.values                                       # ['VV', 'VH'], complex64
@@ -386,13 +386,13 @@ image: line `k` is the ground imaged `k` line-times after the first burst starte
 nearest in time, at its nearest line. Nothing is resampled (a line is at most half a line-time, 7 m, from its true
 time) and the phase is not deramped, so it is for amplitude and power. The transformer is then a plain grid, a line
 being a time. `deburst=False` gives the stacked image, where the transformer (`BurstTransformer`) places a ground point
-in the burst whose middle is nearest. `footprint` is the whole product's. To read the whole product as
-one image, `Sentinel1SLC(source, deswath=True)` (`product.swath == "IW1+IW2+IW3"`) merges the deburst swaths, lazily:
-each swath is placed by its own first line and first sample (rounded to the nearest, so nothing is resampled), and
-where neighbours overlap in range the seam is the middle of the overlap. It reads and patches like any other
-product (`raw`, `visual`, `patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude
-and power only), and the transformer and metadata are on the merged lines and samples. It needs `deburst=True` and
-takes no `swath=`. Geolocation, metadata and the
+in the burst whose middle is nearest. `footprint` is the whole product's. `satimg.open` reads the
+whole product as one image by default (`product.swath == "IW1+IW2+IW3"`): the deburst swaths merged, lazily, each placed
+by its own first line and first sample (rounded to the nearest, so nothing is resampled), and where neighbours overlap
+in range the seam is the middle of the overlap. It reads and patches like any other product (`raw`, `visual`,
+`patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude and power only), and the
+transformer and metadata are on the merged lines and samples. `swath="IW2"` (or `deswath=False`) reads one swath
+instead; `deswath=True` needs `deburst=True` and takes no `swath=`. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
 `get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to
