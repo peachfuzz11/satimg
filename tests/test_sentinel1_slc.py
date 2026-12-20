@@ -503,3 +503,21 @@ def test_strips_split_each_overlap_in_the_middle():
         module.strips([0, 1100], [1000, 500])
     with pytest.raises(ValueError, match="nest"):
         module.strips([0, 100], [1000, 500])
+
+
+def test_swaths_that_cannot_share_a_grid_still_open_one_at_a_time(safe, monkeypatch):
+    from satimg.readers.deswath import SwathsDoNotMerge
+
+    real = parsing.read_timing
+
+    def skewed(source, relpath):
+        timing = real(source, relpath)
+        return {**timing, "interval": timing["interval"] * (1.001 if "-iw2-" in relpath else 1)}
+
+    monkeypatch.setattr(parsing, "read_timing", skewed)
+    with pytest.warns(UserWarning, match="not merged"), Sentinel1SLC(open_source(str(safe))) as p:
+        assert p.swath == "IW1" and p.shape == (2, fx.DEBURSTED_HEIGHT, fx.WIDTH)  # readable, as the first swath
+    with pytest.raises(SwathsDoNotMerge, match="line times"):
+        Sentinel1SLC(open_source(str(safe)), deswath=True)
+    with Sentinel1SLC(open_source(str(safe)), swath="IW2") as p:  # a swath on its own never needed the others
+        assert p.swath == "IW2"

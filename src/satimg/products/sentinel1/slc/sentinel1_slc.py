@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from functools import cached_property
 
 import numpy
@@ -13,6 +14,7 @@ from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
 from satimg.readers.deburst import deburst as coalesce
 from satimg.readers.deburst import height as coalesced_height
+from satimg.readers.deswath import SwathsDoNotMerge
 from satimg.readers.deswath import deswath as merge_swaths
 from satimg.readers.deswath import layout as swath_layout
 from satimg.readers.deswath import size as merged_size
@@ -36,7 +38,9 @@ class Sentinel1SLC(SARProduct):
     rounded to the nearest, so nothing is resampled, and in the range overlap of two the seam is the middle of it.
     Lazy, like the deburst; what no swath covers is zero; the phases of different swaths are not aligned.
     ``swath=`` picks one subswath instead (:attr:`swaths` lists them), as does ``deswath=False`` (the first,
-    ``IW1`` or ``EW1``)::
+    ``IW1`` or ``EW1``). If a product's swaths cannot share a grid (different line times or polarisations) the
+    default warns and opens the first alone, so a product is never unreadable for it; ``deswath=True`` raises
+    :class:`~satimg.readers.deswath.SwathsDoNotMerge`::
 
         source = satimg.source.source_factory.open_source(path)
         product = Sentinel1SLC(source, swath="IW2")
@@ -74,8 +78,17 @@ class Sentinel1SLC(SARProduct):
 
     def __init__(self, source: Source, swath: str | None = None, deburst: bool = True, deswath: bool | None = None):
         super().__init__(source)
-        if deswath is None:  # merge, unless one swath was asked for or the stacked image
-            deswath = swath is None and deburst
+        if deswath is not None:
+            return self._setup(swath, deburst, deswath)
+        if swath is not None or not deburst:  # one swath was asked for, or the stacked image
+            return self._setup(swath, deburst, False)
+        try:  # the default: merge, unless the swaths cannot share a grid -- then the first, as the product ships it
+            self._setup(None, deburst, True)
+        except SwathsDoNotMerge as e:
+            warnings.warn(f"{self._source.name}: the swaths are not merged ({e}); this is {next(iter(parsing.swath_files(self._source)))} alone", stacklevel=2)
+            self._setup(None, deburst, False)
+
+    def _setup(self, swath: str | None, deburst: bool, deswath: bool) -> None:
         self._deburst, self._deswath = deburst, deswath
         self._files = parsing.swath_files(self._source)
         if deswath:
@@ -126,10 +139,10 @@ class Sentinel1SLC(SARProduct):
         """The geometry of the swaths merged: each one deburst, then placed by its own first line and first sample."""
         pols = {name: list(self._files[name]) for name in swaths}
         if any(p != pols[swaths[0]] for p in pols.values()):
-            raise ValueError(f"the swaths do not share their polarisations: {pols}")
+            raise SwathsDoNotMerge(f"the swaths do not share their polarisations: {pols}")
         timings = [timing for _, timing in read]
         if any(abs(t["interval"] - timings[0]["interval"]) > 1e-9 * timings[0]["interval"] for t in timings):
-            raise ValueError("the swaths' line times differ; they cannot share a grid")
+            raise SwathsDoNotMerge("the swaths' line times differ; they cannot share a grid")
         spacing = attrs["range_pixel_spacing"]
         starts = [parsing.burst_starts(t) for t in timings]
         heights = [coalesced_height(st, t["lines"]) for st, t in zip(starts, timings, strict=True)]

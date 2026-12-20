@@ -392,7 +392,9 @@ by its own first line and first sample (rounded to the nearest, so nothing is re
 in range the seam is the middle of the overlap. It reads and patches like any other product (`raw`, `visual`,
 `patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude and power only), and the
 transformer and metadata are on the merged lines and samples. `swath="IW2"` (or `deswath=False`) reads one swath
-instead; `deswath=True` needs `deburst=True` and takes no `swath=`. Geolocation, metadata and the
+instead; `deswath=True` needs `deburst=True` and takes no `swath=`. If a product's swaths cannot share a grid (their line
+times or polarisations differ, or there is a gap in range) the default warns and opens the first swath alone, so such a
+product is still readable; `deswath=True` raises `SwathsDoNotMerge` instead. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
 `get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to
