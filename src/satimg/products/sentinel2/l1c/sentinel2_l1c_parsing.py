@@ -195,6 +195,14 @@ def _true_colour(da):
     return (refl * (255 / _TCI_FULL_SCALE) + 0.5).clip(0, 255).astype("uint8")
 
 
+def read(source: Source) -> tuple[dict, dict]:
+    """``(meta, tl)`` of the product in ``source``, whatever its format: what
+    :func:`parse_mtd` and :func:`parse_tl` give."""
+    if isinstance(source, ZarrSource):
+        return read_zarr(source)
+    return parse_mtd(source), parse_tl(source)
+
+
 def read_zarr(source: ZarrSource) -> tuple[dict, dict]:
     """What :func:`parse_mtd` and :func:`parse_tl` give from a SAFE, taken from
     the EOPF Zarr store. ``reflectance`` / ``tci`` are

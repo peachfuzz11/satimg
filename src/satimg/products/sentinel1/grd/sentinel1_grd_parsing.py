@@ -142,6 +142,26 @@ def _zarr_time(store_array, values) -> numpy.ndarray:
     return numpy.datetime64(epoch, "us") + numpy.asarray(values).astype(f"timedelta64[{ {'seconds': 's', 'microseconds': 'us'}[unit] }]")
 
 
+def read(source: Source) -> tuple[dict, list[dict], dict, tuple[int, int], dict[str, str]]:
+    """``(meta, points, attrs, shape, measurements)`` of the product in
+    ``source``, whatever its format: ``meta`` has ``timestamp`` and
+    ``footprint``; ``points``, ``attrs`` and ``shape`` are
+    :func:`read_geolocation`'s; ``measurements`` maps each measurement raster
+    (a GDAL path, or a Zarr raster) to its polarisation, in band order."""
+    if isinstance(source, ZarrSource):
+        meta, points, attrs, shape, rasters = read_zarr(source)
+        pols = {raster: pol for pol, raster in rasters.items()}
+    else:
+        meta = read_manifest(source)
+        points, attrs, shape = read_geolocation(source, annotation_file(source), meta["timestamp"])
+        pols = {}
+        for f in source.listdir("measurement"):
+            m = re.search(r"-(vv|vh|hh|hv)-", f)
+            if m:
+                pols[source.raster_path(f"measurement/{f}")] = m.group(1)
+    return meta, points, attrs, shape, {r: pols[r] for r in sorted(pols, key=lambda r: POL_ORDER[pols[r]])}
+
+
 def read_zarr(source: ZarrSource) -> tuple[dict, list[dict], dict, tuple[int, int], dict[str, ZarrRaster]]:
     """What :func:`read_manifest` and :func:`read_geolocation` give from a SAFE,
     taken from the EOPF Zarr store, plus each polarisation's measurement raster
