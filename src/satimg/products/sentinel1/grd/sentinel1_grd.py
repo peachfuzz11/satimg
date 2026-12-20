@@ -13,11 +13,12 @@ import xarray
 from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.grd import sentinel1_grd_parsing
 from satimg.readers.raster import keep_open, merge_bands
-from satimg.readers.thumbnail import load_thumbnail
+from satimg.readers.thumbnail import load_thumbnail, thumbnail_from_visual
 from satimg.registry import register
 from satimg.sar_orbit_geometry import SAROrbitGeometry
 from satimg.sar_product import SARProduct
 from satimg.source.source import Source
+from satimg.source.zarr_source import ZarrSource
 from satimg.tiling import as_band_yx, label_bands
 
 
@@ -42,13 +43,18 @@ class Sentinel1GRD(SARProduct):
 
     def __init__(self, source: Source):
         super().__init__(source)
-        meta = sentinel1_grd_parsing.read_manifest(self._source)
-        self._timestamp = meta["timestamp"]
+        self._zarr_measurements = None
+        if isinstance(self._source, ZarrSource):
+            meta, points, attrs, shape, self._zarr_measurements = sentinel1_grd_parsing.read_zarr(self._source)
+            self._timestamp = meta["timestamp"]
+        else:
+            meta = sentinel1_grd_parsing.read_manifest(self._source)
+            self._timestamp = meta["timestamp"]
+            annotation = sentinel1_grd_parsing.annotation_file(self._source)
+            points, attrs, shape = sentinel1_grd_parsing.read_geolocation(
+                self._source, annotation, self._timestamp
+            )
         self._footprint = meta["footprint"]
-        annotation = sentinel1_grd_parsing.annotation_file(self._source)
-        points, attrs, shape = sentinel1_grd_parsing.read_geolocation(
-            self._source, annotation, self._timestamp
-        )
         self._points = points
         self._geometry = SAROrbitGeometry(
             sentinel1_grd_parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"]),
@@ -70,6 +76,9 @@ class Sentinel1GRD(SARProduct):
     @cached_property
     def _measurements(self) -> dict[str, str]:
         """Each measurement raster's path to its polarisation, in band order."""
+        if self._zarr_measurements is not None:
+            pols = {raster: pol for pol, raster in self._zarr_measurements.items()}
+            return {r: pols[r] for r in sorted(pols, key=lambda r: sentinel1_grd_parsing.POL_ORDER[pols[r]])}
         pols = {}
         for f in self._source.listdir("measurement"):
             m = re.search(r"-(vv|vh|hh|hv)-", f)
@@ -104,4 +113,5 @@ class Sentinel1GRD(SARProduct):
             relpath = f"preview/{name}"
             if self._source.exists(relpath):
                 return load_thumbnail(self._source, relpath, greyscale=True)
-        raise FileNotFoundError(f"no preview image under {self._source.name}")
+        # a product read in place lists no preview
+        return thumbnail_from_visual(self.visual_overview(self.visual_overviews[-1]))

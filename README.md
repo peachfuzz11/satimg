@@ -665,8 +665,35 @@ prefer `visual_overview(factor)` for a zoomed-out view. For reading a whole
 scene, or a slow link, download it. The same `Product` can be built from any
 `Source` -- `satimg.open(RemoteSource({"<name>/<file>": url, ...}))`.
 
-The other archives (Copernicus, USGS, ASF) need an account to read their
-files, so they have no `open`; download them.
+Sentinel-1 GRD and Sentinel-2 L1C stream too, from ESA's EOPF Zarr copy of
+the products (the EOPF Sentinel Zarr Samples service) -- no account needed:
+
+```python
+with get_connector("sentinel-1-grd").open(items[0]) as product:
+    ...
+```
+
+The Zarr copy's pixels are identical to the SAFE's, and its geolocation, orbit
+and angle grids equal the SAFE's XML (checked against the same scenes on AWS).
+Three differences:
+
+- It lags the archive: a Sentinel-2 scene takes days to appear (Sentinel-1
+  hours). `open` raises `LookupError` for a scene it lacks: download it. The
+  Data Space's Sentinel-1 ids carry a different closing hash and `_COG`, so
+  a scene is found by its acquisition time.
+- It stores no true-colour image, so Sentinel-2's `visual` is computed from
+  the reflectances -- 97% of values equal ESA's image, the rest differ by one
+  grey level.
+- Its chunks are 2048 x 2048 and compressed little (5 MB for a Sentinel-2
+  band), and the server is not fast: expect a few seconds for a patch of one
+  or two bands, and tens of seconds for a Sentinel-2 patch of all thirteen
+  bands or for `thumbnail()` (which reads every chunk, there being no
+  overviews).
+
+Every other source -- Sentinel-3, Landsat, NISAR, VIIRS, MODIS, Sentinel-1 via
+ASF -- has no `open`: download them. (Landsat, NISAR and the Data Space's S3
+store need an account to read in place; that was not verified against the live
+archives, so it is not offered.)
 
 ## Land, wind farms, ports, platforms and fish farms
 

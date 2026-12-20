@@ -52,7 +52,6 @@ from contextlib import contextmanager
 from functools import cached_property
 from typing import TYPE_CHECKING, Iterable, Iterator
 
-import rasterio
 import xarray
 
 from satimg.geojson import bbox
@@ -61,7 +60,7 @@ from satimg.metadata.field import Field
 from satimg.metadata.metadata import Metadata
 from satimg.metadata.patch_meta import PatchMeta
 from satimg.patch import Patch
-from satimg.readers.raster import CHUNK_PX, keep_open
+from satimg.readers.raster import CHUNK_PX, keep_open, overview_factors
 from satimg.scene_geometry import SceneGeometry
 from satimg.source.source import Source
 from satimg.tiling import read_window
@@ -177,8 +176,7 @@ class Product(abc.ABC):
         then every overview all the rasters behind :attr:`visual` have."""
         common = None
         for path in self._visual_paths():
-            with rasterio.open(path) as src:
-                factors = set(src.overviews(1))
+            factors = overview_factors(path)
             common = factors if common is None else common & factors
         return [1] + sorted(common or ())
 

@@ -46,6 +46,7 @@ dependencies = [
     "roaring-landmask>=0.10.1",
     "xarray>=2025.10.1",
     "h5py>=3.16.0",
+    "numcodecs>=0.17.1",
 ]
 
 [project.urls]
