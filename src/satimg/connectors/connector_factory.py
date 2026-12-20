@@ -20,7 +20,9 @@ from satimg.products.sentinel1.grd.sentinel1_grd_asf_connector import (
     Sentinel1GRDASFConnector,
 )
 from satimg.products.sentinel1.grd.sentinel1_grd_connector import Sentinel1GRDConnector
+from satimg.products.sentinel1.grd.sentinel1_grd_zarr_connector import Sentinel1GRDZarrConnector
 from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CConnector
+from satimg.products.sentinel2.l1c.sentinel2_l1c_zarr_connector import Sentinel2L1CZarrConnector
 from satimg.products.sentinel3.olci.sentinel3_olci_connector import (
     Sentinel3OLCIConnector,
 )
@@ -33,6 +35,8 @@ _CONNECTORS: dict[str, type[Connector]] = {
     "sentinel-1-grd": Sentinel1GRDConnector,
     "sentinel-1-grd-asf": Sentinel1GRDASFConnector,
     "sentinel-2-l1c": Sentinel2L1CConnector,
+    "sentinel-1-grd-zarr": Sentinel1GRDZarrConnector,
+    "sentinel-2-l1c-zarr": Sentinel2L1CZarrConnector,
     "landsat-c2l1": LandsatC2L1Connector,
     "modis-qkm": ModisQKMConnector,
     "nisar-gcov": NisarGCOVConnector,

@@ -1,7 +1,7 @@
 """Check ``connector.open`` against the live services (a pytest run cannot rely
 on the network)::
 
-    uv run python tests/live_streaming.py [sentinel-1-grd sentinel-2-l1c]
+    uv run python tests/live_streaming.py [sentinel-1-grd-zarr sentinel-2-l1c-zarr]
 
 For each source it searches one scene over Bavaria, opens it, reads one 256 px
 patch from the middle and a thumbnail, and prints how long that took."""
@@ -19,12 +19,10 @@ from satimg import get_connector
 AOI = {"type": "Point", "coordinates": [11.0, 48.0]}  # Bavaria: all the optical and C-band sources pass over
 END = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 RECENT = (END - datetime.timedelta(days=14), END)
-#: the Zarr service lags the archive by days for Sentinel-2
-OLDER = (END - datetime.timedelta(days=45), END - datetime.timedelta(days=14))
 #: source -> (search area, time range, the environment variables it needs)
 SOURCES = {
-    "sentinel-1-grd": (AOI, RECENT, []),
-    "sentinel-2-l1c": (AOI, OLDER, []),
+    "sentinel-1-grd-zarr": (AOI, RECENT, []),
+    "sentinel-2-l1c-zarr": (AOI, RECENT, []),
 }
 
 

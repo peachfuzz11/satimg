@@ -642,14 +642,17 @@ off the archive, or extracting it for pixel access.
 
 ### Streaming instead of downloading
 
-A Sentinel-1 GRD or Sentinel-2 L1C needn't be downloaded to be read:
-`connector.open(item)` returns the same `Product` as `satimg.open` on the
-downloaded folder, but reads it in place -- only the chunks a window touches are
-fetched and nothing is written to disk. It reads ESA's EOPF Zarr copy of the
-products (the EOPF Sentinel Zarr Samples service) -- no account needed:
+A Sentinel-1 GRD or Sentinel-2 L1C needn't be downloaded to be read. The
+`sentinel-1-grd-zarr` and `sentinel-2-l1c-zarr` connectors search ESA's EOPF
+Zarr copy of the products (the EOPF Sentinel Zarr Samples service) -- no account
+needed -- and `open(item)` returns the same `Product` as `satimg.open` on the
+downloaded folder, reading it in place: only the chunks a window touches are
+fetched and nothing is written to disk:
 
 ```python
-with get_connector("sentinel-1-grd").open(items[0]) as product:
+connector = get_connector("sentinel-1-grd-zarr")
+items = connector.search(geojson=aoi, start_datetime=start, stop_datetime=stop)
+with connector.open(items[0]) as product:
     ...
 ```
 
@@ -658,9 +661,10 @@ and angle grids equal the SAFE's XML (checked against the same scenes on AWS).
 Three differences:
 
 - It lags the archive: a Sentinel-2 scene takes days to appear (Sentinel-1
-  hours). `open` raises `LookupError` for a scene it lacks: download it. The
-  Data Space's Sentinel-1 ids carry a different closing hash and `_COG`, so
-  a scene is found by its acquisition time.
+  hours). The search lists only what the service has. Its ids are the SAFE's
+  except for the processing identifier (a Sentinel-1 GRD's closing hash, a
+  Sentinel-2 L1C's baseline and generation time) and the Data Space's `_COG`,
+  so match a scene to the Data Space's by acquisition, not by id.
 - It stores no true-colour image, so Sentinel-2's `visual` is computed from
   the reflectances -- 97% of values equal ESA's image, the rest differ by one
   grey level.

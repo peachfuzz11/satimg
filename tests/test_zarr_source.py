@@ -19,10 +19,9 @@ import pytest
 import rasterio
 
 import satimg
+from satimg import get_connector
 from satimg.products.sentinel1.grd import sentinel1_grd_parsing as s1
-from satimg.products.sentinel1.grd.sentinel1_grd_connector import Sentinel1GRDConnector
 from satimg.products.sentinel2.l1c import sentinel2_l1c_parsing as s2
-from satimg.products.sentinel2.l1c.sentinel2_l1c_connector import Sentinel2L1CConnector
 from satimg.source.local_source import DirSource
 from satimg.source.zarr_source import ZarrSource
 from satimg.source.zarr_store import ZarrStore
@@ -257,54 +256,28 @@ def test_sentinel2_l1c_opens_from_its_zarr_store(tmp_path, http_root):
 
 
 # -- the connector -----------------------------------------------------------------
-@pytest.fixture
-def eopf(tmp_path, http_root, monkeypatch):
-    """The EOPF STAC, serving items from ``tmp_path``."""
-    monkeypatch.setattr("satimg.connectors.copernicus_dataspace_connector.CopernicusDataspaceConnector.EOPF_STAC", http_root)
-
-    def add(collection, name):
-        item = tmp_path / "collections" / collection / "items" / name
-        item.parent.mkdir(parents=True, exist_ok=True)
-        item.write_text(json.dumps({"id": name, "assets": {"product": {"href": f"{http_root}/{name}.zarr"}}}))
-        # the search over the collection's items: every product it has, whatever the time window
-        (item.parent / "index.html").write_text(json.dumps({"features": [
-            json.loads(f.read_text()) for f in item.parent.iterdir() if f.name != "index.html"]}))
-
-    return add
+def _item(http_root, name):
+    return {"id": name, "assets": {"product": {"href": f"{http_root}/{name}.zarr"}}}
 
 
-def test_connector_opens_a_product_from_the_zarr_service(tmp_path, eopf):
+def test_connector_opens_a_product_from_an_eopf_item(tmp_path, http_root):
     _skip_without("sentinel1_iw")
     _s1_store(tmp_path, numpy.random.default_rng(3))
-    eopf("sentinel-1-l1-grd", S1_NAME)
-    # the Data Space's item carries the ".SAFE" id; no credentials, no S3 keys
-    with Sentinel1GRDConnector().open({"id": f"{S1_NAME}.SAFE", "assets": {}}) as product:
+    with get_connector("sentinel-1-grd-zarr").open(_item(http_root, S1_NAME)) as product:
         assert isinstance(product._source, ZarrSource) and product.raw.shape[0] == 2
+        assert product._source.name == f"{S1_NAME}.SAFE"
 
 
-def test_connector_without_the_product_in_the_service(eopf):
-    eopf("sentinel-2-l1c", "S2A_MSIL1C_20990101T000000_N0500_R002_T01AAA_20990101T000000")  # another tile's
-    item = {"id": "S2A_MSIL1C_20990101T000000_N0500_R001_T01AAA_20990101T000000.SAFE", "assets": {}}
-    with pytest.raises(LookupError, match="not in the EOPF"):
-        Sentinel2L1CConnector().open(item)
+def test_sentinel2_connector_opens_a_product_from_an_eopf_item(tmp_path, http_root):
+    _skip_without("sentinel2_l1c")
+    _s2_store(tmp_path, numpy.random.default_rng(5))
+    with get_connector("sentinel-2-l1c-zarr").open(_item(http_root, S2_NAME)) as product:
+        assert isinstance(product._source, ZarrSource) and product.raw.shape[0] == 13
 
 
-def test_connector_of_a_collection_not_in_zarr_cannot_open():
-    from satimg.products.sentinel3.olci.sentinel3_olci_connector import Sentinel3OLCIConnector
-
-    with pytest.raises(NotImplementedError):
-        Sentinel3OLCIConnector().open({"id": "x", "assets": {}})
-
-
-def test_connector_finds_the_reprocessed_product_by_its_acquisition(tmp_path, eopf):
-    """The Data Space's Sentinel-1 id has its own closing hash and ``_COG``;
-    the service's has another; Sentinel-2's baseline and generation time may differ."""
-    _skip_without("sentinel1_iw")
-    _s1_store(tmp_path, numpy.random.default_rng(4))
-    eopf("sentinel-1-l1-grd", S1_NAME)
-    cdse_id = S1_NAME.rsplit("_", 1)[0] + "_AAAA_COG"
-    found = Sentinel1GRDConnector()._zarr_store({"id": cdse_id})
-    assert found is not None and found[1] == f"{S1_NAME}.SAFE"
-    s2_name = "S2A_MSIL1C_20220114T103401_N0400_R108_T33UUB_20220115T000000"
-    eopf("sentinel-2-l1c", s2_name)
-    assert Sentinel2L1CConnector()._zarr_store({"id": S2_NAME + ".SAFE"})[1] == f"{s2_name}.SAFE"
+def test_zarr_connectors_read_the_eopf_catalogue_and_do_not_download():
+    for name, collection in (("sentinel-1-grd-zarr", "sentinel-1-l1-grd"), ("sentinel-2-l1c-zarr", "sentinel-2-l1c")):
+        connector = get_connector(name)
+        assert connector.collection == collection and "eopf" in connector.STAC_ENDPOINT
+        with pytest.raises(NotImplementedError):
+            connector.download({"id": "x"}, "x.zip")
