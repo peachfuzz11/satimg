@@ -386,7 +386,13 @@ image: line `k` is the ground imaged `k` line-times after the first burst starte
 nearest in time, at its nearest line. Nothing is resampled (a line is at most half a line-time, 7 m, from its true
 time) and the phase is not deramped, so it is for amplitude and power. The transformer is then a plain grid, a line
 being a time. `deburst=False` gives the stacked image, where the transformer (`BurstTransformer`) places a ground point
-in the burst whose middle is nearest. `footprint` is the whole product's. Geolocation, metadata and the
+in the burst whose middle is nearest. `footprint` is the whole product's. To read the whole product as
+one image, `Sentinel1SLC(source, deswath=True)` (`product.swath == "IW1+IW2+IW3"`) merges the deburst swaths, lazily:
+each swath is placed by its own first line and first sample (rounded to the nearest, so nothing is resampled), and
+where neighbours overlap in range the seam is the middle of the overlap. It reads and patches like any other
+product (`raw`, `visual`, `patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude
+and power only), and the transformer and metadata are on the merged lines and samples. It needs `deburst=True` and
+takes no `swath=`. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
 `get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to

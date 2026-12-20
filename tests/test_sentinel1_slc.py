@@ -380,3 +380,117 @@ def test_plan_takes_each_line_from_the_nearest_burst_at_the_nearest_line():
     runs = module.plan(starts, lines)
     assert [b for b, _, _ in runs] == [0, 1, 2, 3]
     assert sum(n for _, _, n in runs) == len(time) and [f for _, f, _ in runs][0] == 0
+
+
+# -- de-swathing ----------------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def merged(safe):
+    with Sentinel1SLC(open_source(str(safe)), deswath=True) as p:
+        yield p
+
+
+def test_deswath_is_one_image_of_every_swath(merged):
+    assert (merged.swath, merged.swaths) == ("IW1+IW2", ["IW1", "IW2"])
+    assert merged.shape == (2, fx.MERGED_HEIGHT, fx.MERGED_WIDTH)
+    assert merged.raw.dtype == numpy.complex64 and list(merged.raw.band.values) == ["VV", "VH"]
+    assert merged.raw.chunks is not None
+    assert merged.metadata.attrs["swaths"] == ["IW1", "IW2"]
+
+
+def test_deswath_places_each_swaths_ship_where_it_was(merged):
+    vv = merged.raw.sel(band="VV")
+    for row, col in (fx.SHIP_DEBURSTED, fx.IW2_SHIP_MERGED):
+        assert abs(vv.values[row, col]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+
+
+def test_deswath_seams_the_overlap_in_the_middle(merged):
+    row = fx.DEBURSTED_HEIGHT // 2 + fx.IW2_LINES  # lines both swaths cover
+    power = abs(merged.raw.sel(band="VV").values[row]) ** 2
+    seam = (fx.IW2_COLS + fx.WIDTH + 1) // 2
+    assert power[seam - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)  # IW1's
+    assert power[seam] == pytest.approx(fx.OVERLAP_POWER, rel=1e-2)  # IW2's
+    assert power[fx.IW2_COLS - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)
+
+
+def test_deswath_leaves_zero_where_a_swath_starts_late(merged):
+    vv = merged.raw.sel(band="VV").values
+    assert not vv[: fx.IW2_LINES, fx.WIDTH:].any()  # IW2 began IW2_LINES line-times after IW1
+    assert vv[fx.IW2_LINES + 1, fx.WIDTH:].any()
+    assert not vv[fx.DEBURSTED_HEIGHT:, : fx.IW2_COLS].any()  # and ended as many after it
+
+
+def test_deswath_geolocates_a_pixel_as_it_did_in_its_swath(merged, safe):
+    with Sentinel1SLC(open_source(str(safe)), swath="IW2", deburst=False) as iw2:
+        a = merged.transformer.rowcol_to_latlon(fx.IW2_SHIP_MERGED)[0]
+        b = iw2.transformer.rowcol_to_latlon(fx.IW2_SHIP)[0]
+        assert _metres(a, b) < 1.0
+    with Sentinel1SLC(open_source(str(safe)), deburst=False) as iw1:
+        a = merged.transformer.rowcol_to_latlon(fx.SHIP_DEBURSTED)[0]
+        b = iw1.transformer.rowcol_to_latlon(fx.SHIP)[0]
+        assert _metres(a, b) < 1.0
+
+
+def test_deswath_lines_and_samples_advance_at_their_true_spacing_across_the_swaths(merged):
+    t = merged.transformer
+    cols = numpy.arange(100, fx.MERGED_WIDTH - 100, 100)
+    row = fx.DEBURSTED_HEIGHT // 2
+    points = t.rowcol_to_latlon(numpy.column_stack((numpy.full(len(cols), row), cols)))
+    steps = [_metres(a, b) for a, b in zip(points[:-1], points[1:])]
+    assert steps == pytest.approx([100 * fx.DX_PER_COL] * len(steps), rel=5e-3)  # no jump at the seam
+    rows = numpy.arange(0, fx.MERGED_HEIGHT, 30)
+    points = t.rowcol_to_latlon(numpy.column_stack((rows, numpy.full(len(rows), fx.WIDTH))))
+    steps = [_metres(a, b) for a, b in zip(points[:-1], points[1:])]
+    assert steps == pytest.approx([30 * fx.DY_PER_ROW] * len(steps), rel=2e-3)
+
+
+def test_deswath_metadata_is_on_the_merged_grid(merged):
+    far = fx.MERGED_WIDTH - 1
+    assert merged.metadata.incidence_angle.at((fx.MERGED_HEIGHT - 1, far)) == pytest.approx(
+        fx.INCIDENCE_0 + 0.01 * (far - fx.IW2_COLS), abs=0.02
+    )
+    assert merged.metadata.incidence_angle.at((fx.SHIP_DEBURSTED[0], 0)) == pytest.approx(fx.INCIDENCE_0)
+
+
+def test_deswath_ship_is_found_where_the_transformer_puts_it(merged):
+    lat, lon = merged.transformer.rowcol_to_latlon(fx.IW2_SHIP_MERGED)[0]
+    back = merged.transformer.latlon_to_rowcol((lat, lon))[0]
+    assert tuple(back) == pytest.approx((fx.IW2_SHIP_MERGED[0] + 0.5, fx.IW2_SHIP_MERGED[1] + 0.5), abs=0.1)
+
+
+def test_deswath_visual_and_patches(merged):
+    assert merged.visual.shape == (1, fx.MERGED_HEIGHT, fx.MERGED_WIDTH)
+    row, col = fx.IW2_SHIP_MERGED
+    patch = next(merged.patches_at([(col, row)], 32))  # across the swath's whole image, from its far swath
+    assert patch.visual.values[0, 16, 16] > 240 and patch.raw.dtype == numpy.complex64
+
+
+def test_deswath_refuses_a_swath_or_the_stacked_image(safe):
+    with pytest.raises(ValueError, match="swath="):
+        Sentinel1SLC(open_source(str(safe)), swath="IW1", deswath=True)
+    with pytest.raises(ValueError, match="deburst"):
+        Sentinel1SLC(open_source(str(safe)), deburst=False, deswath=True)
+
+
+# -- the layout, with a real product's fractional offsets -------------------------------------------------
+def test_layout_rounds_each_swath_to_the_nearest_line_and_sample():
+    from satimg.readers import deswath as module
+
+    import datetime
+
+    spacing, dt = 2.33, 0.002055556
+    t0 = datetime.datetime(2026, 8, 1)
+    rows, cols = module.layout(
+        [t0 + datetime.timedelta(seconds=s) for s in (0.0, 0.0031, 0.0062)], [0.005, 0.005 + 1000.4 * 2 * spacing / module.LIGHT_SPEED, 0.005 + 2000.6 * 2 * spacing / module.LIGHT_SPEED], dt, spacing
+    )
+    assert rows == [0, 2, 3] and cols == [0, 1000, 2001]
+
+
+def test_strips_split_each_overlap_in_the_middle():
+    from satimg.readers import deswath as module
+
+    assert module.strips([0, 900, 1800], [1000, 1000, 1000]) == [(0, 950), (950, 1850), (1850, 2800)]
+    assert module.strips([0, 1000], [1000, 500]) == [(0, 1000), (1000, 1500)]  # meeting, no overlap
+    with pytest.raises(ValueError, match="gap"):
+        module.strips([0, 1100], [1000, 500])
+    with pytest.raises(ValueError, match="nest"):
+        module.strips([0, 100], [1000, 500])

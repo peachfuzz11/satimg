@@ -45,8 +45,13 @@ INCIDENCE_0, SLANT_RANGE_0 = 35.0, 850_000.0
 ORBIT_OFFSET = 13.5  # seconds from the scene's start to its centre
 NODE_ROWS, NODE_COLS = (0, 300, 600, 899), (0, 340, 680, 1023)
 LIGHT_SPEED = 299_792_458.0
-#: swath IW2 sits this many samples further out in range
-IW2_COLS = 1024
+#: swath IW2 sits this many samples further out in range, so overlaps IW1's last ``WIDTH - IW2_COLS``, and its bursts
+#: start this many line-times after IW1's
+IW2_COLS, IW2_LINES = 1000, 7
+#: a ship in IW2 (stacked line, sample), and what IW2's first ``WIDTH - IW2_COLS`` samples -- the overlap with IW1 --
+#: hold instead of sea, to see which swath a merged sample comes from
+IW2_SHIP = (450, 600)
+OVERLAP_POWER = 4 * SEA_POWER
 
 _ALONG = numpy.array([numpy.sin(numpy.deg2rad(PLATFORM_HEADING)), numpy.cos(numpy.deg2rad(PLATFORM_HEADING))])
 _ACROSS = numpy.array([numpy.sin(numpy.deg2rad(LOOK)), numpy.cos(numpy.deg2rad(LOOK))])
@@ -59,16 +64,21 @@ def line_time(row):
     return burst * (LINES_PER_BURST - OVERLAP) + (row - burst * LINES_PER_BURST)
 
 
-def utm(row, col):
-    """The UTM position of line ``row``, sample ``col`` of IW1: along the
-    platform's heading with the line's azimuth time, along the look direction
-    with the sample."""
-    return tuple(numpy.array([X0, Y0]) + line_time(row) * DY_PER_ROW * _ALONG + col * DX_PER_COL * _ACROSS)
+def utm(row, col, lines_late=0):
+    """The UTM position of line ``row``, sample ``col`` of IW1 (or of a swath imaged ``lines_late`` line-times later):
+    along the platform's heading with the line's azimuth time, along the look direction with the sample."""
+    return tuple(
+        numpy.array([X0, Y0]) + (line_time(row) + lines_late) * DY_PER_ROW * _ALONG + col * DX_PER_COL * _ACROSS
+    )
 
 
 #: the coalesced image: line ``k`` is at line-time ``k`` from the first burst's start
 DEBURSTED_HEIGHT = (BURSTS - 1) * (LINES_PER_BURST - OVERLAP) + LINES_PER_BURST
 SHIP_DEBURSTED = (int(line_time(SHIP[0])), SHIP[1])
+#: the merged image: IW1's lines, IW2 ``IW2_LINES`` below them and ``IW2_COLS`` samples out
+MERGED_HEIGHT = DEBURSTED_HEIGHT + IW2_LINES
+MERGED_WIDTH = IW2_COLS + WIDTH
+IW2_SHIP_MERGED = (int(line_time(IW2_SHIP[0])) + IW2_LINES, IW2_SHIP[1] + IW2_COLS)
 OVERLAP_SHIP_DEBURSTED = (int(line_time(OVERLAP_SHIPS[0][0])), OVERLAP_SHIPS[0][1])
 
 CENTRE_UTM = utm((HEIGHT - 1) / 2, (WIDTH - 1) / 2)
@@ -93,17 +103,17 @@ def _manifest() -> str:
 """
 
 
-def _annotation(col_offset: int) -> str:
+def _annotation(col_offset: int, lines_late: int) -> str:
     to_latlon = Transformer.from_crs(EPSG, 4326, always_xy=True)
     heights = (0.0,)
     inc = numpy.deg2rad(INCIDENCE_0)
     points = []
     for row in NODE_ROWS:
         for col in NODE_COLS:
-            lon, lat = to_latlon.transform(*utm(row, col + col_offset))
+            lon, lat = to_latlon.transform(*utm(row, col + col_offset, lines_late))
             slant_time = 2 * (SLANT_RANGE_0 + RANGE_SPACING * (col + col_offset)) / LIGHT_SPEED
             points.append(
-                f"<geolocationGridPoint><azimuthTime>{_time(line_time(row) * LINE_TIME)}</azimuthTime><slantRangeTime>{slant_time}</slantRangeTime>"
+                f"<geolocationGridPoint><azimuthTime>{_time((line_time(row) + lines_late) * LINE_TIME)}</azimuthTime><slantRangeTime>{slant_time}</slantRangeTime>"
                 f"<line>{row}</line><pixel>{col}</pixel><latitude>{lat}</latitude><longitude>{lon}</longitude>"
                 f"<height>{heights[0]}</height><incidenceAngle>{INCIDENCE_0 + 0.01 * col}</incidenceAngle>"
                 f"<elevationAngle>{INCIDENCE_0 - 3 + 0.01 * col}</elevationAngle></geolocationGridPoint>"
@@ -119,7 +129,7 @@ def _annotation(col_offset: int) -> str:
         for t, p, v in zip(times, positions, velocities)
     )
     bursts = "".join(
-        f"<burst><azimuthTime>{_time(b * (LINES_PER_BURST - OVERLAP) * LINE_TIME)}</azimuthTime></burst>"
+        f"<burst><azimuthTime>{_time((b * (LINES_PER_BURST - OVERLAP) + lines_late) * LINE_TIME)}</azimuthTime></burst>"
         for b in range(BURSTS)
     )
     return f"""<?xml version="1.0"?>
@@ -127,7 +137,7 @@ def _annotation(col_offset: int) -> str:
 <generalAnnotation><productInformation><pass>Ascending</pass><platformHeading>{PLATFORM_HEADING - 360}</platformHeading></productInformation>
 <orbitList count="{len(times)}">{orbits}</orbitList></generalAnnotation>
 <imageAnnotation><imageInformation><incidenceAngleMidSwath>{INCIDENCE_0}</incidenceAngleMidSwath>
-<azimuthTimeInterval>{LINE_TIME}</azimuthTimeInterval><azimuthPixelSpacing>{AZIMUTH_SPACING}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
+<slantRangeTime>{2 * (SLANT_RANGE_0 + RANGE_SPACING * col_offset) / LIGHT_SPEED}</slantRangeTime><azimuthTimeInterval>{LINE_TIME}</azimuthTimeInterval><azimuthPixelSpacing>{AZIMUTH_SPACING}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
 <numberOfSamples>{WIDTH}</numberOfSamples><numberOfLines>{HEIGHT}</numberOfLines></imageInformation></imageAnnotation>
 <swathTiming><linesPerBurst>{LINES_PER_BURST}</linesPerBurst><samplesPerBurst>{WIDTH}</samplesPerBurst><burstList count="{BURSTS}">{bursts}</burstList></swathTiming>
 <geolocationGrid><geolocationGridPointList count="{len(points)}">{''.join(points)}</geolocationGridPointList></geolocationGrid>
@@ -137,9 +147,11 @@ def _annotation(col_offset: int) -> str:
 
 def _image(swath: str, pol: str) -> numpy.ndarray:
     power = numpy.full((HEIGHT, WIDTH), SEA_POWER if pol == "vv" else SEA_POWER / 16)
-    if swath == "IW1":
-        for row, col in (SHIP, *OVERLAP_SHIPS):
-            power[row - 1: row + 2, col - 1: col + 2] = SHIP_POWER if pol == "vv" else SHIP_POWER / 10
+    ships = (SHIP, *OVERLAP_SHIPS) if swath == "IW1" else (IW2_SHIP,)
+    for row, col in ships:
+        power[row - 1: row + 2, col - 1: col + 2] = SHIP_POWER if pol == "vv" else SHIP_POWER / 10
+    if swath == "IW2":
+        power[:, : WIDTH - IW2_COLS] = OVERLAP_POWER
     for burst in range(BURSTS):
         power[burst * LINES_PER_BURST, :] = 0.0  # a burst's first line is not valid
     amplitude = numpy.sqrt(power / 2)
@@ -156,7 +168,7 @@ def build(root) -> Path:
     for number, swath in enumerate(SWATHS):
         for index, pol in enumerate(POLS):
             stem = f"s1a-{swath.lower()}-slc-{pol}-20260801t061010-20260801t061037-059999-07aaaa-{number * 2 + index + 1:03d}"
-            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(IW2_COLS if swath == "IW2" else 0))
+            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(*(IW2_COLS, IW2_LINES) if swath == "IW2" else (0, 0)))
             with rasterio.open(
                 safe / "measurement" / f"{stem}.tiff", "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                 count=1, dtype="complex_int16",

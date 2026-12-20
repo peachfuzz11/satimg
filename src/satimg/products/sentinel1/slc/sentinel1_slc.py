@@ -13,6 +13,10 @@ from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
 from satimg.readers.deburst import deburst as coalesce
 from satimg.readers.deburst import height as coalesced_height
+from satimg.readers.deswath import deswath as merge_swaths
+from satimg.readers.deswath import layout as swath_layout
+from satimg.readers.deswath import size as merged_size
+from satimg.readers.deswath import strips as swath_strips
 from satimg.readers.raster import keep_open, merge_bands
 from satimg.readers.thumbnail import load_thumbnail
 from satimg.registry import register
@@ -50,6 +54,11 @@ class Sentinel1SLC(SARProduct):
     and power; each target is in it once, the transformer is a plain grid (a line is a time), and the burst edges'
     zeros are gone but for the first line. ``deburst=False`` gives the stacked image, with a
     :class:`~satimg.transform.burst_transformer.BurstTransformer` placing a point in the burst nearest its middle.
+    ``deswath=True`` instead merges every subswath, deburst, into one image (:attr:`swath` is ``"IW1+IW2+IW3"``):
+    each is placed by its own first line (azimuth time) and first sample (slant-range time), rounded to the nearest, so
+    nothing is resampled, and in the range overlap of two the seam is the middle of it. Lazy, like the deburst; what no
+    swath covers is zero; the phases of different swaths are not aligned. It takes no ``swath=`` and needs
+    ``deburst=True``.
     ``visual`` is the usual dB -> sigmoid stretch of the mean power as a single
     greyscale band.
 
@@ -67,38 +76,89 @@ class Sentinel1SLC(SARProduct):
     def scene_key(cls, name: str) -> str | None:
         return parsing.scene_key(name)
 
-    def __init__(self, source: Source, swath: str | None = None, deburst: bool = True):
+    def __init__(self, source: Source, swath: str | None = None, deburst: bool = True, deswath: bool = False):
         super().__init__(source)
-        self._deburst = deburst
+        self._deburst, self._deswath = deburst, deswath
         self._files = parsing.swath_files(self._source)
-        if swath is None:
-            swath = next(iter(self._files))
-        swath = swath.upper()
-        if swath not in self._files:
-            raise ValueError(f"no swath {swath!r}; the product has {list(self._files)}")
-        self._swath = swath
+        if deswath:
+            if swath is not None:
+                raise ValueError("deswath=True merges every swath; it takes no swath=")
+            if not deburst:
+                raise ValueError("deswath=True merges deburst swaths; it needs deburst=True")
+            swaths = list(self._files)
+        else:
+            swath = next(iter(self._files)) if swath is None else swath.upper()
+            if swath not in self._files:
+                raise ValueError(f"no swath {swath!r}; the product has {list(self._files)}")
+            swaths = [swath]
+        self._swath = "+".join(swaths)
         meta = parsing.read_manifest(self._source)
         self._timestamp = meta["timestamp"]
         self._footprint = meta["footprint"]
-        annotation = next(iter(self._files[swath].values()))["annotation"]
-        points, attrs, shape = parsing.read_geolocation(self._source, annotation, self._timestamp)
-        attrs |= {"swath": swath, "polarisations": [p.upper() for p in self._files[swath]]}
-        timing = parsing.read_timing(self._source, annotation)
+        read = [self._read_swath(name) for name in swaths]
+        points, attrs, shape = read[0][0]
+        attrs |= {"swath": self._swath, "polarisations": [p.upper() for p in self._files[swaths[0]]]}
+        timing = read[0][1]
         attrs |= {
             "lines_per_burst": timing["lines"],
             "burst_count": len(timing["burst_times"]),
             "azimuth_time_interval": timing["interval"],
         }
         self._points, self._timing = points, timing
+        if deswath:
+            self._init_deswath(swaths, read, attrs)
+            return
         if deburst:
             starts = parsing.burst_starts(timing)
             shape = (coalesced_height(starts, timing["lines"]), shape[1])
             fields = parsing.build_fields(parsing.line_time_points(points, timing))
         else:
             fields = parsing.build_fields(points)
-        attrs |= {"deburst": deburst}
+        attrs |= {"deburst": deburst, "deswath": False}
         self._geometry = SAROrbitGeometry(
             parsing.build_sea_level_transformer(points, attrs["range_pixel_spacing"], timing, deburst), fields, attrs, shape
+        )
+
+    def _read_swath(self, swath: str):
+        annotation = next(iter(self._files[swath].values()))["annotation"]
+        geolocation = parsing.read_geolocation(self._source, annotation, self._timestamp)
+        return geolocation, parsing.read_timing(self._source, annotation)
+
+    def _init_deswath(self, swaths: list[str], read, attrs: dict) -> None:
+        """The geometry of the swaths merged: each one deburst, then placed by its own first line and first sample."""
+        pols = {name: list(self._files[name]) for name in swaths}
+        if any(p != pols[swaths[0]] for p in pols.values()):
+            raise ValueError(f"the swaths do not share their polarisations: {pols}")
+        timings = [timing for _, timing in read]
+        if any(abs(t["interval"] - timings[0]["interval"]) > 1e-9 * timings[0]["interval"] for t in timings):
+            raise ValueError("the swaths' line times differ; they cannot share a grid")
+        spacing = attrs["range_pixel_spacing"]
+        starts = [parsing.burst_starts(t) for t in timings]
+        heights = [coalesced_height(st, t["lines"]) for st, t in zip(starts, timings, strict=True)]
+        widths = [geolocation[2][1] for geolocation, _ in read]
+        rows, cols = swath_layout(
+            [t["burst_times"][0] for t in timings], [t["slant_range_time"] for t in timings], timings[0]["interval"], spacing
+        )
+        seams = swath_strips(cols, widths)
+        self._layout = (rows, cols)
+        self._swath_names = swaths
+        self._swath_starts = starts
+        self._swath_timings = timings
+        self._mosaic_points = parsing.mosaic_points([g[0] for g, _ in read], timings, rows, cols, seams)
+        fields = parsing.mosaic_fields(
+            [parsing.build_fields(parsing.line_time_points(g[0], t)) for g, t in zip((g for g, _ in read), timings, strict=True)],
+            rows, cols, seams,
+        )
+        attrs |= {
+            "deburst": True,
+            "deswath": True,
+            "swaths": swaths,
+            "lines_per_burst": [t["lines"] for t in timings],
+            "burst_count": [len(t["burst_times"]) for t in timings],
+        }
+        self._geometry = SAROrbitGeometry(
+            parsing.build_mosaic_sea_level_transformer(self._mosaic_points, spacing),
+            fields, attrs, merged_size(rows, cols, heights, widths),
         )
 
     @property
@@ -116,6 +176,8 @@ class Sentinel1SLC(SARProduct):
         """The geolocation grid as the product ships it: each point's latitude / longitude at the grid's own ``height``
         (a DEM's, about 0 m over the sea). :attr:`transformer`, the default, is the same grid for a target on the sea
         surface, where a ship is; this one is for a target at the grid's height (a point on the terrain it describes)."""
+        if self._deswath:
+            return parsing.build_mosaic_transformer(self._mosaic_points)
         return parsing.build_transformer(self._points, self._timing, self._deburst)
 
     @property
@@ -123,22 +185,32 @@ class Sentinel1SLC(SARProduct):
         m = re.search(r"_(IW|EW)_", self._source.name)
         return m.group(1) if m else "IW"
 
-    @cached_property
-    def _measurements(self) -> dict[str, str]:
-        """Each measurement raster's path to its polarisation, in band order."""
-        return {
-            self._source.raster_path(files["measurement"]): pol
-            for pol, files in self._files[self._swath].items()
-        }
+    def _measurements(self, swath: str) -> dict[str, str]:
+        """``swath``'s measurement rasters' paths to their polarisations, in band order."""
+        return {self._source.raster_path(files["measurement"]): pol for pol, files in self._files[swath].items()}
+
+    def _open_swath(self, swath: str, starts, timing, tile: int | tuple[int, int], overview: int):
+        """``swath``'s image as the product reads it -- stacked, or deburst -- and the raster it keeps open."""
+        measurements = self._measurements(swath)
+        merged = merge_bands(list(measurements), tile=tile, overview=overview)
+        stacked = label_bands(as_band_yx(merged), [pol.upper() for pol in measurements.values()])
+        if not self._deburst:
+            return stacked, merged
+        tw, th = (tile, tile) if isinstance(tile, int) else tile
+        return coalesce(stacked, starts, timing["lines"]).chunk({"band": -1, "x": tw, "y": th}), merged
 
     def _open_raw(self, tile: int | tuple[int, int], overview: int = 1) -> xarray.DataArray:
-        merged = merge_bands(list(self._measurements), tile=tile, overview=overview)
-        stacked = label_bands(as_band_yx(merged), [pol.upper() for pol in self._measurements.values()])
-        if not self._deburst:
-            return keep_open(stacked, merged)
+        if not self._deswath:
+            da, merged = self._open_swath(self._swath, parsing.burst_starts(self._timing), self._timing, tile, overview)
+            return keep_open(da, merged)
+        opened = [
+            self._open_swath(name, starts, timing, tile, overview)
+            for name, starts, timing in zip(self._swath_names, self._swath_starts, self._swath_timings, strict=True)
+        ]
         tw, th = (tile, tile) if isinstance(tile, int) else tile
-        da = coalesce(stacked, parsing.burst_starts(self._timing), self._timing["lines"]).chunk({"band": -1, "x": tw, "y": th})
-        return keep_open(da, merged)
+        da = merge_swaths([im for im, _ in opened], *self._layout).chunk({"band": -1, "x": tw, "y": th})
+        da.set_close(lambda: [merged.close() for _, merged in opened])
+        return da
 
     def _render_visual(
         self, raw: xarray.DataArray, tile: int | tuple[int, int]
