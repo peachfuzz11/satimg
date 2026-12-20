@@ -47,9 +47,14 @@ NODE_ROWS, NODE_COLS = (0, 300, 600, 899), (0, 340, 680, 1023)
 LIGHT_SPEED = 299_792_458.0
 #: swath IW2 sits this many samples further out in range, so overlaps IW1's last ``WIDTH - IW2_COLS``, and its bursts
 #: start this many line-times after IW1's
-IW2_COLS, IW2_LINES = 1000, 7
+IW2_COLS, IW2_LINES = 900, 7
+#: samples of invalid (zero) padding at IW1's far end and at IW2's near end, as on a real swath, where the padding is
+#: over a thousand samples: the two share only the valid samples ``IW2_COLS + IW2_PAD`` to ``WIDTH - IW1_PAD``
+IW1_PAD, IW2_PAD = 24, 60
+#: the merged image's seam: the middle of the valid overlap
+SEAM = ((IW2_COLS + IW2_PAD) + (WIDTH - IW1_PAD) + 1) // 2
 #: a ship in IW2 (stacked line, sample), and what IW2's first ``WIDTH - IW2_COLS`` samples -- the overlap with IW1 --
-#: hold instead of sea, to see which swath a merged sample comes from
+#: (after the padding) hold instead of sea, to see which swath a merged sample comes from
 IW2_SHIP = (450, 600)
 OVERLAP_POWER = 4 * SEA_POWER
 
@@ -103,7 +108,7 @@ def _manifest() -> str:
 """
 
 
-def _annotation(col_offset: int, lines_late: int) -> str:
+def _annotation(col_offset: int, lines_late: int, valid: tuple[int, int]) -> str:
     to_latlon = Transformer.from_crs(EPSG, 4326, always_xy=True)
     heights = (0.0,)
     inc = numpy.deg2rad(INCIDENCE_0)
@@ -129,7 +134,9 @@ def _annotation(col_offset: int, lines_late: int) -> str:
         for t, p, v in zip(times, positions, velocities)
     )
     bursts = "".join(
-        f"<burst><azimuthTime>{_time((b * (LINES_PER_BURST - OVERLAP) + lines_late) * LINE_TIME)}</azimuthTime></burst>"
+        f"<burst><azimuthTime>{_time((b * (LINES_PER_BURST - OVERLAP) + lines_late) * LINE_TIME)}</azimuthTime>"
+        f"<firstValidSample count=\"{LINES_PER_BURST}\">{(" ".join([str(valid[0])] * LINES_PER_BURST))}</firstValidSample>"
+        f"<lastValidSample count=\"{LINES_PER_BURST}\">{(" ".join([str(valid[1])] * LINES_PER_BURST))}</lastValidSample></burst>"
         for b in range(BURSTS)
     )
     return f"""<?xml version="1.0"?>
@@ -150,8 +157,11 @@ def _image(swath: str, pol: str) -> numpy.ndarray:
     ships = (SHIP, *OVERLAP_SHIPS) if swath == "IW1" else (IW2_SHIP,)
     for row, col in ships:
         power[row - 1: row + 2, col - 1: col + 2] = SHIP_POWER if pol == "vv" else SHIP_POWER / 10
-    if swath == "IW2":
-        power[:, : WIDTH - IW2_COLS] = OVERLAP_POWER
+    if swath == "IW1":
+        power[:, WIDTH - IW1_PAD:] = 0.0
+    else:
+        power[:, IW2_PAD: WIDTH - IW2_COLS] = OVERLAP_POWER
+        power[:, :IW2_PAD] = 0.0
     for burst in range(BURSTS):
         power[burst * LINES_PER_BURST, :] = 0.0  # a burst's first line is not valid
     amplitude = numpy.sqrt(power / 2)
@@ -168,7 +178,7 @@ def build(root) -> Path:
     for number, swath in enumerate(SWATHS):
         for index, pol in enumerate(POLS):
             stem = f"s1a-{swath.lower()}-slc-{pol}-20260801t061010-20260801t061037-059999-07aaaa-{number * 2 + index + 1:03d}"
-            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(*(IW2_COLS, IW2_LINES) if swath == "IW2" else (0, 0)))
+            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(*(IW2_COLS, IW2_LINES, (IW2_PAD, WIDTH - 1)) if swath == "IW2" else (0, 0, (0, WIDTH - IW1_PAD - 1))))
             with rasterio.open(
                 safe / "measurement" / f"{stem}.tiff", "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                 count=1, dtype="complex_int16",

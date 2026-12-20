@@ -412,13 +412,18 @@ def test_deswath_places_each_swaths_ship_where_it_was(merged):
         assert abs(vv.values[row, col]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
 
 
-def test_deswath_seams_the_overlap_in_the_middle(merged):
+def test_deswath_seams_the_valid_overlap_in_the_middle(merged):
     row = fx.DEBURSTED_HEIGHT // 2 + fx.IW2_LINES  # lines both swaths cover
     power = abs(merged.raw.sel(band="VV").values[row]) ** 2
-    seam = (fx.IW2_COLS + fx.WIDTH + 1) // 2
-    assert power[seam - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)  # IW1's
-    assert power[seam] == pytest.approx(fx.OVERLAP_POWER, rel=1e-2)  # IW2's
+    assert power[fx.SEAM - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)  # IW1's
+    assert power[fx.SEAM] == pytest.approx(fx.OVERLAP_POWER, rel=1e-2)  # IW2's
     assert power[fx.IW2_COLS - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)
+
+
+def test_deswath_has_no_invalid_band_where_swaths_meet(merged):
+    """Each swath's range is padded with zeros: the seam must lie where both hold data, not in the padding."""
+    power = abs(merged.raw.sel(band="VV").values[fx.IW2_LINES + 30: fx.DEBURSTED_HEIGHT - 30]) ** 2
+    assert (power > 0).all()  # no column of the whole merged width is zero over the lines both swaths cover
 
 
 def test_deswath_leaves_zero_where_a_swath_starts_late(merged):
@@ -498,6 +503,11 @@ def test_strips_split_each_overlap_in_the_middle():
     from satimg.readers import deswath as module
 
     assert module.strips([0, 900, 1800], [1000, 1000, 1000]) == [(0, 950), (950, 1850), (1850, 2800)]
+    # padded at the ends: the seams are in the middle of what both hold, not of the image overlap
+    valid = [(100, 980), (50, 950), (120, 950)]
+    assert module.strips([0, 900, 1800], [1000, 1000, 1000], valid) == [(0, 965), (965, 1885), (1885, 2800)]
+    # no valid overlap: the middle of what lies between
+    assert module.strips([0, 900, 1800], [1000, 1000, 1000], [(0, 950), (150, 900), (0, 1000)])[:2] == [(0, 1000), (1000, 1800)]
     assert module.strips([0, 1000], [1000, 500]) == [(0, 1000), (1000, 1500)]  # meeting, no overlap
     with pytest.raises(ValueError, match="gap"):
         module.strips([0, 1100], [1000, 500])

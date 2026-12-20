@@ -35,7 +35,7 @@ class Sentinel1SLC(SARProduct):
     A SLC is three (IW) or five (EW) subswaths, each its own image in its own slant-range geometry. By default
     (``deswath=None``) the reader merges them, deburst, into one continuous image (:attr:`swath` is
     ``"IW1+IW2+IW3"``): each is placed by its own first line (azimuth time) and first sample (slant-range time),
-    rounded to the nearest, so nothing is resampled, and in the range overlap of two the seam is the middle of it.
+    rounded to the nearest, so nothing is resampled, and in the range overlap of two the seam is the middle of the samples that hold data in both (each swath is padded with zeros at its ends, so that is far less than the whole overlap).
     Lazy, like the deburst; what no swath covers is zero; the phases of different swaths are not aligned.
     ``swath=`` picks one subswath instead (:attr:`swaths` lists them), as does ``deswath=False`` (the first,
     ``IW1`` or ``EW1``). If a product's swaths cannot share a grid (different line times or polarisations) the
@@ -150,7 +150,9 @@ class Sentinel1SLC(SARProduct):
         rows, cols = swath_layout(
             [t["burst_times"][0] for t in timings], [t["slant_range_time"] for t in timings], timings[0]["interval"], spacing
         )
-        seams = swath_strips(cols, widths)
+        valid = [t["valid"] or (0, w) for t, w in zip(timings, widths, strict=True)]
+        seams = swath_strips(cols, widths, valid)
+        self._valid = valid
         self._layout = (rows, cols)
         self._swath_names = swaths
         self._swath_starts = starts
@@ -219,7 +221,7 @@ class Sentinel1SLC(SARProduct):
             for name, starts, timing in zip(self._swath_names, self._swath_starts, self._swath_timings, strict=True)
         ]
         tw, th = (tile, tile) if isinstance(tile, int) else tile
-        da = merge_swaths([im for im, _ in opened], *self._layout).chunk({"band": -1, "x": tw, "y": th})
+        da = merge_swaths([im for im, _ in opened], *self._layout, self._valid).chunk({"band": -1, "x": tw, "y": th})
         da.set_close(lambda: [merged.close() for _, merged in opened])
         return da
 

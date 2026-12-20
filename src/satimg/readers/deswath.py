@@ -27,27 +27,31 @@ def layout(first_times, slant_range_times, interval: float, range_spacing: float
     return rows, cols
 
 
-def strips(cols, widths) -> list[tuple[int, int]]:
+def strips(cols, widths, valid=None) -> list[tuple[int, int]]:
     """The columns ``(first, stop)`` of the merged image each subswath supplies, in the order given.
 
-    Neighbouring subswaths overlap in range by a few hundred samples; the seam is the middle of the overlap, each
-    side taking the samples nearer its own centre. They must meet or overlap (a ``ValueError`` if there is a gap
-    between two, none on a real product) and must not nest, as they do not on a TOPS product."""
-    order = sorted(range(len(cols)), key=lambda i: cols[i])
+    A subswath's image is padded with invalid samples (zeros) at both ends of its range -- over a thousand at the near
+    end on Sentinel-1 IW -- so two neighbours share far fewer valid samples than image samples. ``valid[i]`` is
+    ``(first, stop)``, the samples of subswath ``i`` that hold data in every burst (``None``: all of them). The seam is
+    the middle of the valid overlap, each side taking the samples nearer its own centre; if the valid data of two do not
+    overlap it is the middle of what lies between. The subswaths' images must meet or overlap (a ``SwathsDoNotMerge``
+    if there is a gap between two) and must not nest, as they do not on a TOPS product."""
+    n = len(cols)
+    valid = valid or [(0, w) for w in widths]
+    order = sorted(range(n), key=lambda i: cols[i])
     for before, i in zip(order, order[1:]):
         if cols[i] > cols[before] + widths[before]:
             raise SwathsDoNotMerge(f"a gap of {cols[i] - cols[before] - widths[before]} samples between two subswaths")
         if cols[i] + widths[i] <= cols[before] + widths[before]:
             raise SwathsDoNotMerge("a subswath nests in another")
-    out: list[tuple[int, int]] = [(0, 0)] * len(cols)
+    seams = {}
+    for before, i in zip(order, order[1:]):
+        low, high = cols[i] + valid[i][0], cols[before] + valid[before][1]
+        seams[i] = min(max((low + high + 1) // 2, cols[i]), cols[before] + widths[before])
+    out: list[tuple[int, int]] = [(0, 0)] * n
     for rank, i in enumerate(order):
-        first, stop = cols[i], cols[i] + widths[i]
-        if rank > 0:
-            before = order[rank - 1]
-            first = (cols[i] + cols[before] + widths[before] + 1) // 2
-        if rank < len(order) - 1:
-            after = order[rank + 1]
-            stop = (cols[after] + cols[i] + widths[i] + 1) // 2
+        first = seams[i] if rank > 0 else cols[i]
+        stop = seams[order[rank + 1]] if rank < n - 1 else cols[i] + widths[i]
         if not first < stop:
             raise SwathsDoNotMerge("a subswath is covered by its neighbours")
         out[i] = (first, stop)
@@ -62,16 +66,16 @@ def size(rows, cols, heights, widths) -> tuple[int, int]:
     )
 
 
-def deswath(images, rows, cols) -> xarray.DataArray:
+def deswath(images, rows, cols, valid=None) -> xarray.DataArray:
     """``images`` -- one ``(band, y, x)`` deburst image per subswath -- as one continuous image: subswath ``i``'s
     first pixel is at line ``rows[i]``, sample ``cols[i]`` (see :func:`layout`), and each sample comes from the
-    subswath whose seam it is in (see :func:`strips`); a line a subswath does not cover is zero. Lazy: a
+    subswath whose seam it is in (see :func:`strips`, which takes ``valid``); a line a subswath does not cover is zero. Lazy: a
     concatenation of padded slices, so nothing is read or resampled. The phase is not aligned between subswaths
     (each has its own Doppler centroid), so the image is for amplitude and power."""
     heights = [im.sizes["y"] for im in images]
     widths = [im.sizes["x"] for im in images]
     height, _ = size(rows, cols, heights, widths)
-    seams = strips(cols, widths)
+    seams = strips(cols, widths, valid)
     pieces = []
     for i in sorted(range(len(images)), key=lambda i: cols[i]):
         first, stop = seams[i]
