@@ -31,6 +31,7 @@ from satimg.products.sentinel1.grd.sentinel1_grd_parsing import build_sea_level_
 from satimg.products.sentinel1.grd.sentinel1_grd_parsing import build_transformer as _build_transformer
 from satimg.source.source import Source
 from satimg.transform.burst_transformer import BurstTransformer
+from satimg.transform.stack_transformer import StackTransformer
 
 #: ``s1a-iw1-slc-vv-<start>-<stop>-<orbit>-<datatake>-<swath number>.tiff`` (or ``.xml``)
 _FILE = re.compile(r"^s1[a-d]-(?P<swath>iw[1-3]|ew[1-5]|s[1-6])-slc-(?P<pol>vv|vh|hh|hv)-.*\.(?P<ext>tiff|xml)$")
@@ -127,6 +128,18 @@ def line_time_points(points: list[dict], timing: dict) -> list[dict]:
     return _line_times(points, timing)
 
 
+def line_time_fields(points: list[dict], timing: dict) -> dict:
+    """:func:`build_fields` for the coalesced image: the grid on its rows, which are line-times. The points of one
+    geolocation grid line have times a tenth of a line apart (the grid is on image lines, not on times), and a grid
+    with a row for each of them is nearly all holes, so a grid line's row is the mean of its points' times."""
+    timed = _line_times(points, timing)
+    times: dict[int, list[float]] = {}
+    for p, q in zip(points, timed, strict=True):
+        times.setdefault(p["row"], []).append(q["row"])
+    mean = {line: sum(t) / len(t) for line, t in times.items()}
+    return build_fields([{**q, "row": mean[p["row"]]} for p, q in zip(points, timed, strict=True)])
+
+
 def mosaic_points(swath_points, timings, rows, cols, seams) -> list[dict]:
     """The geolocation grid points of every subswath, placed in the merged (deburst, de-swathed) image: ``row`` in line-times
     from the first burst of the first subswath to start (``rows[i]`` the whole lines subswath ``i`` is below it) and ``col``
@@ -182,3 +195,28 @@ def build_mosaic_transformer(points: list[dict]):
 def build_mosaic_sea_level_transformer(points: list[dict], range_pixel_spacing: float):
     """:func:`build_sea_level_transformer` for :func:`mosaic_points`."""
     return _build_sea_level_transformer(points, range_pixel_spacing, ground_range=False)
+
+
+def stack_fields(swath_fields, offsets, heights, widths) -> dict:
+    """The subswaths' ``build_fields`` grids as one grid on the image that stacks them down it (subswath ``i`` from line
+    ``offsets[i]``): every subswath's grid lines, with its first and last line too so a cell is interpolated within its
+    own subswath, every subswath's grid samples, and a cell is its subswath's own grid there (held at its edge beyond it)."""
+    names = list(swath_fields[0])
+    owner, grid_rows = [], []
+    for i, (fields, off, h) in enumerate(zip(swath_fields, offsets, heights, strict=True)):
+        for r in sorted({0.0, h - 1.0} | {float(r) for r in fields[names[0]][0]}):
+            owner.append(i)
+            grid_rows.append(r + off)
+    grid_cols = sorted({float(c) for fields in swath_fields for c in fields[names[0]][1]} | {float(w) - 1 for w in widths})
+    values = {name: numpy.empty((len(grid_rows), len(grid_cols))) for name in names}
+    for k, (i, row) in enumerate(zip(owner, grid_rows, strict=True)):
+        for name in names:
+            r, c, v, _ = swath_fields[i][name]
+            for j, col in enumerate(grid_cols):
+                values[name][k, j] = _bilinear(r, c, v, row - offsets[i], col)
+    return {name: (grid_rows, grid_cols, values[name], swath_fields[0][name][3]) for name in names}
+
+
+def build_stack_transformer(parts: list, offsets, heights, widths) -> StackTransformer:
+    """The subswaths' transformers (each in its own image) as one for the image that stacks them."""
+    return StackTransformer(parts, offsets, heights, widths)

@@ -64,3 +64,15 @@ def deswath(images, rows, cols, valid) -> xarray.DataArray:
         pieces.append(piece.pad(y=(rows[i], height - rows[i] - heights[i]), constant_values=0))
     out = xarray.concat(pieces, dim="x") if len(pieces) > 1 else pieces[0]
     return out.assign_coords(y=numpy.arange(height) + 0.5, x=numpy.arange(out.sizes["x"]) + 0.5)
+
+
+def stack(images) -> xarray.DataArray:
+    """``images`` -- one ``(band, y, x)`` image per subswath -- one after another down one image, in order, the narrower
+    padded with zeros on the right. Lazy. The subswaths are not merged: where they overlap on the ground a point is in
+    the image once per subswath."""
+    width = max(im.sizes["x"] for im in images)
+    pieces = [
+        im.drop_vars(["x", "y"], errors="ignore").pad(x=(0, width - im.sizes["x"]), constant_values=0) for im in images
+    ]
+    out = xarray.concat(pieces, dim="y") if len(pieces) > 1 else pieces[0]
+    return out.assign_coords(y=numpy.arange(out.sizes["y"]) + 0.5, x=numpy.arange(width) + 0.5)

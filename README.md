@@ -368,53 +368,37 @@ of metres above the ellipsoid; ~44 m of ground range over Denmark). `visual`,
 
 ## Sentinel-1 SLC
 
-A SLC holds three (IW) or five (EW) subswaths, each its own image in slant
-range; a `Sentinel1SLC` merges them into one image by default, or is one subswath
-when asked for it:
+A SLC holds three (IW) or five (EW) subswaths, each its own image in slant range and each stacked from bursts that
+overlap in time. A `Sentinel1SLC` reads the whole product -- every swath, every burst -- as one lazy image (`raw`,
+`visual`, `patches()`), either merged or as shipped:
 
 ```python
-product = satimg.open("S1A_IW_SLC__1SDV_..._1234.SAFE")        # IW1+IW2+IW3
-product.swaths                                                # ['IW1', 'IW2', 'IW3']
-product = satimg.Sentinel1SLC(open_source(path), swath="IW2")  # satimg.source.source_factory
-product.raw.band.values                                       # ['VV', 'VH'], complex64
+product = satimg.open("S1A_IW_SLC__1SDV_..._1234.SAFE")        # merge=True: IW1+IW2+IW3, each target once
+product = satimg.Sentinel1SLC(open_source(path), merge=False)  # as shipped: the swaths one after another, bursts stacked
+product.swaths                                                 # ['IW1', 'IW2', 'IW3']
+product.raw.band.values                                        # ['VV', 'VH'], complex64
 ```
 
-Each swath is stacked from bursts (`metadata.attrs["lines_per_burst"]`,
-`["burst_count"]`) that overlap in time by about 160 lines, and the product ships them stacked with the overlap kept,
-so a ship in it is in the image twice. By default (`deburst=True`) `raw` coalesces them lazily into one continuous
-image: line `k` is the ground imaged `k` line-times after the first burst started, taken from the burst whose middle is
-nearest in time, at its nearest line. Nothing is resampled (a line is at most half a line-time, 7 m, from its true
-time) and the phase is not deramped, so it is for amplitude and power. The transformer is then a plain grid, a line
-being a time. `deburst=False` gives the stacked image, where the transformer (`BurstTransformer`) places a ground point
-in the burst whose middle is nearest. `footprint` is the whole product's. `satimg.open` reads the
-whole product as one image by default (`product.swath == "IW1+IW2+IW3"`): the deburst swaths merged, lazily, each placed
-by its own first line and first sample (rounded to the nearest, so nothing is resampled), and where neighbours overlap
-in range the seam is the middle of the samples that hold data in both (each swath is zero-padded at its ends, so that is far less than
-the whole overlap). It reads and patches like any other product (`raw`, `visual`,
-`patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude and power only), and the
-transformer and metadata are on the merged lines and samples. `metadata.attrs` keep each swath's own values in `by_swath` (mid-swath incidence, pixel spacings, bursts, first line time, where it sits in the image and the samples it supplies); the fields (`incidence_angle` ...) are each swath's own, and the stored geometry round-trips as JSON. `swath="IW2"` (or `deswath=False`) reads one swath
-instead; `deswath=True` needs `deburst=True` and takes no `swath=`. Geolocation, metadata and the
-moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
-corrected for slant range (`dz * cos(incidence)`) rather than ground range.
+`merge=True` (the default) *debursts* each swath, lazily and without resampling: line `k` is the ground imaged `k`
+line-times after the swath's first burst started, taken from the burst whose middle is nearest in time, at its nearest
+line (at most half a line-time, 7 m, from its true time); the transformer is a plain grid, a line being a time. It then
+*de-swaths*: each swath is placed by its own first line and first sample (rounded to the nearest, so nothing is
+resampled), and where neighbours overlap in range the seam is the middle of the samples that hold data in both (each
+swath is zero-padded at its ends, so that is far less than the whole overlap). What no swath covers is zero, and the
+phases are not aligned (amplitude and power only). `merge=False` keeps what ESA ships: each swath's bursts stacked with
+the overlap kept (a ship in it is in the image twice), the swaths one after another down the image, the narrower padded
+with zeros on the right; a `StackTransformer` places a ground point in the swath it is most central in and a
+`BurstTransformer` in the burst nearest its middle.
 
-The merged image is one look at every point. To process each look as acquired -- a burst, one swath after the other -- loop
-over `units()`: every burst of every swath is its own `Sentinel1SLC` (`burst=` picks one), with its own lazy `raw`,
-metadata, transformer and JSON-round-trippable geometry (`by="swath"` gives the deburst swaths instead):
-
-```python
-for unit in product.units():                     # IW1 burst 0, 1, ..., then IW2 ...
-    with unit:
-        unit.metadata.attrs["swath"], unit.metadata.attrs["burst"], unit.metadata.attrs["first_line_time"]
-        for patch in unit.patches(512):
-            ...                                  # detect; geocode with unit.transformer
-```
-
-The bursts overlap in time and the swaths in range, so a ship in an overlap is in two units, seen a few seconds apart:
-geocode the detections and merge the ones on the same spot. A burst's `attrs["supplies"]` are the lines of the deburst
-image taken from it and `["row"]` where it starts there, so a detection can be kept only from the unit that supplies it.
-`get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to
-download) and `get_connector("sentinel-1-slc-asf")` (ASF DAAC, Earthdata
-login) search and download IW SLC; a scene is several GB.
+Either way `metadata.attrs` describe the swath in the middle of the image (mid-swath incidence, pixel spacings) and
+`attrs["by_swath"]` keeps each swath's own (those, its bursts, `first_line_time`, `slant_range_time`, `valid_samples`,
+where it starts in the image and its size, and merged the samples it supplies); `first_line_time` is the image's first
+line, so a merged line's time is that plus its row times `azimuth_time_interval`. The fields (`incidence_angle` ...) are
+each swath's own, right up to a seam, and the stored geometry round-trips as JSON. Geolocation and the moving-target
+correction are as for Sentinel-1 GRD, the sea-level transformer corrected for slant range (`dz * cos(incidence)`) rather
+than ground range. `footprint` is the whole product's.
+`get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to download) and
+`get_connector("sentinel-1-slc-asf")` (ASF DAAC, Earthdata login) search and download IW SLC; a scene is several GB.
 
 ## Umbra, Capella and ICEYE
 
