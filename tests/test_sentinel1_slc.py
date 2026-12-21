@@ -131,6 +131,10 @@ def test_zip_native(safe, tmp_path):
     with satimg.open(str(archive)) as p:
         assert isinstance(p, Sentinel1SLC)
         assert abs(p.raw.sel(band="VV").values[fx.SHIP_DEBURSTED]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+        with next(p.units()) as unit:  # a unit of a zip reads through the zip, which stays open
+            assert unit.shape == (2, fx.LINES_PER_BURST, fx.WIDTH)
+            assert abs(unit.raw.sel(band="VV").values[285, 300]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+        assert p.raw.sel(band="VV").values.shape == p.shape[1:]
 
 
 # -- geometry ------------------------------------------------------------------
@@ -588,3 +592,132 @@ def test_a_merged_patch_samples_its_metadata(merged):
     row, col = fx.IW2_SHIP_MERGED
     patch = next(merged.patches_at([(col, row)], 32))
     assert patch.meta.sample()["incidence_angle"] == pytest.approx(merged.metadata.incidence_angle.at((row, col)), abs=0.1)
+
+
+# -- one burst as acquired, and the loop over every burst and swath ----------------------------------------
+def _burst(safe, swath, b):
+    return Sentinel1SLC(open_source(str(safe)), swath=swath, burst=b)
+
+
+def test_a_burst_is_its_lines_of_the_stacked_image(safe, stacked):
+    with _burst(safe, "IW1", 1) as b:
+        assert b.shape == (2, fx.LINES_PER_BURST, fx.WIDTH) and b.swath == "IW1"
+        first = fx.LINES_PER_BURST
+        numpy.testing.assert_array_equal(b.raw.values, stacked.raw.isel(y=slice(first, first + fx.LINES_PER_BURST)).values)
+        assert list(b.raw.y.values[:2]) == [0.5, 1.5]
+        assert b.raw.chunks is not None
+
+
+def test_a_burst_geolocates_as_it_did_in_the_stacked_image(safe, stacked):
+    for swath_burst in range(fx.BURSTS):
+        with _burst(safe, "IW1", swath_burst) as b:
+            for row, col in ((0, 10), (150, 512), (fx.LINES_PER_BURST - 1, 900)):
+                a = b.transformer.rowcol_to_latlon((row, col))[0]
+                s = stacked.transformer.rowcol_to_latlon((swath_burst * fx.LINES_PER_BURST + row, col))[0]
+                assert _metres(a, s) < 1.0
+                back = b.transformer.latlon_to_rowcol(a)[0]
+                assert tuple(back) == pytest.approx((row + 0.5, col + 0.5), abs=0.1)
+
+
+def test_two_bursts_geolocate_their_overlap_to_the_same_ground(safe):
+    (r0, c0), (r1, c1) = fx.OVERLAP_SHIPS
+    with _burst(safe, "IW1", 0) as b0, _burst(safe, "IW1", 1) as b1:
+        a = b0.transformer.rowcol_to_latlon((r0, c0))[0]
+        b = b1.transformer.rowcol_to_latlon((r1 - fx.LINES_PER_BURST, c1))[0]
+        assert _metres(a, b) < 1.0
+        # the ship is in both, at the line each burst imaged it
+        assert abs(b0.raw.sel(band="VV").values[r0, c0]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+        assert abs(b1.raw.sel(band="VV").values[r1 - fx.LINES_PER_BURST, c1]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+        # and the point's other burst's pixel is what the transformer finds
+        other = b1.transformer.latlon_to_rowcol(a)[0]
+        assert tuple(other) == pytest.approx((r1 - fx.LINES_PER_BURST + 0.5, c1 + 0.5), abs=0.1)
+
+
+def test_a_burst_keeps_the_swaths_metadata_and_its_own_place(safe, product):
+    import datetime
+
+    with _burst(safe, "IW1", 2) as b:
+        attrs = b.metadata.attrs
+        assert attrs["burst"] == 2 and attrs["deburst"] is False and attrs["deswath"] is False
+        assert datetime.datetime.fromisoformat(attrs["first_line_time"]) == fx.START + datetime.timedelta(
+            seconds=2 * (fx.LINES_PER_BURST - fx.OVERLAP) * fx.LINE_TIME
+        )
+        assert attrs["burst_count"] == fx.BURSTS and len(attrs["burst_times"]) == fx.BURSTS
+        for key in ("incidence_angle_mid_swath", "azimuth_pixel_spacing", "range_pixel_spacing", "polarisations", "orbit", "pass",
+                    "azimuth_time_interval", "lines_per_burst", "slant_range_time", "valid_samples"):
+            assert attrs[key] == product.metadata.attrs[key]
+        assert attrs["row"] == 2 * (fx.LINES_PER_BURST - fx.OVERLAP)
+        ground = b.transformer.rowcol_to_latlon((100, 400))[0]
+        assert _fields_at(b, ground) == pytest.approx(_fields_at(product, ground), rel=1e-6)
+
+
+def test_the_bursts_supply_the_deburst_image_once_each_line(safe, product):
+    runs = []
+    for b in range(fx.BURSTS):
+        with _burst(safe, "IW1", b) as unit:
+            runs.append(tuple(unit.metadata.attrs["supplies"]))
+    assert runs[0][0] == 0 and runs[-1][1] == fx.DEBURSTED_HEIGHT
+    assert all(a[1] == b[0] for a, b in zip(runs, runs[1:]))  # no gap, no line twice
+    # a burst's lines are the deburst swath's, shifted by where the burst starts
+    with _burst(safe, "IW1", 1) as unit:
+        first, stop = unit.metadata.attrs["supplies"]
+        row = unit.metadata.attrs["row"]
+        mine = unit.raw.isel(y=slice(first - row, stop - row)).values
+        numpy.testing.assert_array_equal(mine, product.raw.isel(y=slice(first, stop)).values)
+
+
+def test_a_burst_geometry_round_trips_and_corrects_a_position(safe):
+    from satimg.sar_orbit_geometry import SAROrbitGeometry
+
+    with _burst(safe, "IW2", 1) as b:
+        again = SAROrbitGeometry.from_dict(json.loads(json.dumps(b.geometry.to_dict())))
+        a, c = b.transformer.rowcol_to_latlon((120, 300))[0], again.transformer.rowcol_to_latlon((120, 300))[0]
+        assert _metres(a, c) < 1e-3
+        lat, lon = a
+        assert again.correct_position(lat, lon, SPEED, 40.0) == pytest.approx(b.correct_position(lat, lon, SPEED, 40.0))
+        assert b.terrain_transformer.rowcol_to_latlon((120, 300))[0] == pytest.approx(a, abs=5e-3)  # the layover moves it by tens of metres
+        assert b.visual.shape[1:] == (fx.LINES_PER_BURST, fx.WIDTH)
+        patch = next(b.patches_at([(300, 120)], 32))
+        assert patch.meta.sample()["incidence_angle"] == pytest.approx(b.metadata.incidence_angle.at((120, 300)), abs=0.1)
+
+
+def test_units_are_every_burst_of_every_swath_in_order(merged, safe):
+    seen = []
+    for unit in merged.units():
+        with unit:
+            seen.append((unit.swath, unit.metadata.attrs["burst"]))
+            assert unit.shape == (2, fx.LINES_PER_BURST, fx.WIDTH)
+    assert seen == [(s, b) for s in fx.SWATHS for b in range(fx.BURSTS)]
+
+
+def test_units_by_swath_are_the_deburst_swaths(merged, safe):
+    shapes = []
+    for unit in merged.units(by="swath"):
+        with unit:
+            shapes.append((unit.swath, unit.shape, unit.metadata.attrs["deburst"]))
+    assert shapes == [(s, (2, fx.DEBURSTED_HEIGHT, fx.WIDTH), True) for s in fx.SWATHS]
+    with Sentinel1SLC(open_source(str(safe)), swath="IW2") as one:
+        assert [u.swath for u in one.units()] == ["IW2"] * fx.BURSTS
+
+
+def test_a_unit_is_closed_without_closing_the_product(merged):
+    for unit in merged.units():
+        with unit:
+            unit.raw.values  # noqa: B018
+    assert merged.raw.isel(band=0, y=0, x=0).values is not None  # the product still reads
+
+
+def test_a_unit_of_a_burst_is_itself(safe):
+    with _burst(safe, "IW1", 0) as b:
+        assert list(b.units()) == [b]
+
+
+def test_burst_argument_errors(safe):
+    for kwargs in ({"burst": 3}, {"burst": -1}):
+        with pytest.raises(ValueError, match="no burst"):
+            Sentinel1SLC(open_source(str(safe)), swath="IW1", **kwargs)
+    for kwargs in ({"deswath": True}, {"deburst": True}):
+        with pytest.raises(ValueError, match="burst="):
+            Sentinel1SLC(open_source(str(safe)), swath="IW1", burst=0, **kwargs)
+    with pytest.raises(ValueError, match="by is"):
+        next(Sentinel1SLC(open_source(str(safe)), deswath=False).units(by="line"))

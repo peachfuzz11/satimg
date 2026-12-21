@@ -396,6 +396,22 @@ transformer and metadata are on the merged lines and samples. `metadata.attrs` k
 instead; `deswath=True` needs `deburst=True` and takes no `swath=`. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.
+
+The merged image is one look at every point. To process each look as acquired -- a burst, one swath after the other -- loop
+over `units()`: every burst of every swath is its own `Sentinel1SLC` (`burst=` picks one), with its own lazy `raw`,
+metadata, transformer and JSON-round-trippable geometry (`by="swath"` gives the deburst swaths instead):
+
+```python
+for unit in product.units():                     # IW1 burst 0, 1, ..., then IW2 ...
+    with unit:
+        unit.metadata.attrs["swath"], unit.metadata.attrs["burst"], unit.metadata.attrs["first_line_time"]
+        for patch in unit.patches(512):
+            ...                                  # detect; geocode with unit.transformer
+```
+
+The bursts overlap in time and the swaths in range, so a ship in an overlap is in two units, seen a few seconds apart:
+geocode the detections and merge the ones on the same spot. A burst's `attrs["supplies"]` are the lines of the deburst
+image taken from it and `["row"]` where it starts there, so a detection can be kept only from the unit that supplies it.
 `get_connector("sentinel-1-slc")` (Copernicus Data Space, CDSE account to
 download) and `get_connector("sentinel-1-slc-asf")` (ASF DAAC, Earthdata
 login) search and download IW SLC; a scene is several GB.

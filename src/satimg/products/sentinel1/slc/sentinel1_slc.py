@@ -13,6 +13,7 @@ from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
 from satimg.readers.deburst import deburst as coalesce
 from satimg.readers.deburst import height as coalesced_height
+from satimg.readers.deburst import plan as burst_plan
 from satimg.readers.deswath import deswath as merge_swaths
 from satimg.readers.deswath import layout as swath_layout
 from satimg.readers.deswath import size as merged_size
@@ -22,7 +23,7 @@ from satimg.readers.thumbnail import load_thumbnail
 from satimg.registry import register
 from satimg.sar_orbit_geometry import SAROrbitGeometry
 from satimg.sar_product import SARProduct
-from satimg.source.source import Source
+from satimg.source.source import SharedSource, Source
 from satimg.tiling import as_band_yx, label_bands
 
 
@@ -47,6 +48,11 @@ class Sentinel1SLC(SARProduct):
 
         source = satimg.source.source_factory.open_source(path)
         product = Sentinel1SLC(source, swath="IW2")
+
+    ``burst=`` is one burst of a swath as acquired -- its lines, its own geometry (a line is a time from the burst's first
+    line) and metadata (the swath's, with ``burst``, its ``first_line_time``, ``row`` where it starts in the deburst swath
+    and ``supplies`` the lines of that image it is the source of) -- and :meth:`units` yields them all, or every swath, to
+    loop over: the looks overlap, so a ship in an overlap is in two units.
 
     ``raw`` holds the swath's complex image, one ``complex64`` band per
     polarisation (``VV``, ``VH``, ...), in the swath's slant-range geometry:
@@ -79,11 +85,24 @@ class Sentinel1SLC(SARProduct):
     def scene_key(cls, name: str) -> str | None:
         return parsing.scene_key(name)
 
-    def __init__(self, source: Source, swath: str | None = None, deburst: bool = True, deswath: bool | None = None):
+    def __init__(
+        self,
+        source: Source,
+        swath: str | None = None,
+        deburst: bool | None = None,
+        deswath: bool | None = None,
+        burst: int | None = None,
+    ):
         super().__init__(source)
+        if burst is not None:  # one burst as acquired: neither coalesced nor merged
+            if deswath or deburst:
+                raise ValueError("burst= is one burst as acquired; it takes neither deburst=True nor deswath=True")
+            deburst, deswath = False, False
+        elif deburst is None:
+            deburst = True
         if deswath is None:  # merge, unless one swath was asked for or the stacked image
             deswath = swath is None and deburst
-        self._deburst, self._deswath = deburst, deswath
+        self._deburst, self._deswath, self._burst = deburst, deswath, burst
         self._files = parsing.swath_files(self._source)
         if deswath:
             if swath is not None:
@@ -111,10 +130,15 @@ class Sentinel1SLC(SARProduct):
             "azimuth_time_interval": timing["interval"],
             "first_line_time": timing["burst_times"][0].isoformat(),
             "burst_times": [t.isoformat() for t in timing["burst_times"]],
+            "slant_range_time": timing["slant_range_time"],
+            "valid_samples": list(timing["valid"]),
         }
         self._points, self._timing = points, timing
         if deswath:
             self._init_deswath(swaths, read, attrs)
+            return
+        if burst is not None:
+            self._init_burst(burst, attrs, shape)
             return
         if deburst:
             starts = parsing.burst_starts(timing)
@@ -147,6 +171,34 @@ class Sentinel1SLC(SARProduct):
             "valid_samples": list(timing["valid"]),
             "row": row, "col": col, "supplies": list(supplies), "height": height, "width": width,
         }
+
+    def _init_burst(self, burst: int, attrs: dict, shape: tuple) -> None:
+        """The geometry of one burst, as acquired: its line ``r`` is ``r`` line-times after the burst's first line, so the
+        grid is a plain one on rows in the burst's own line-times. ``attrs`` keeps the swath's metadata, with the burst's
+        own ``burst`` index and ``first_line_time``, and where it sits in the deburst swath (``row``, and the lines it
+        ``supplies`` there; the rest of its lines are the neighbouring bursts' ground, seen again)."""
+        timing = self._timing
+        count = len(timing["burst_times"])
+        if not 0 <= burst < count:
+            raise ValueError(f"no burst {burst}; swath {self._swath} has {count}")
+        starts = parsing.burst_starts(timing)
+        run = next(((first, n) for b, first, n in burst_plan(starts, timing["lines"]) if b == burst), (0, 0))
+        own = {**timing, "burst_times": [timing["burst_times"][burst]]}
+        self._timing = own
+        attrs |= {
+            "burst": burst,
+            "first_line_time": own["burst_times"][0].isoformat(),
+            "deburst": False,
+            "deswath": False,
+            "row": int(round(starts[burst])),
+            "supplies": [run[0], run[0] + run[1]],
+        }
+        self._geometry = SAROrbitGeometry(
+            parsing.build_sea_level_transformer(self._points, attrs["range_pixel_spacing"], own, True),
+            parsing.build_fields(parsing.line_time_points(self._points, own)),
+            attrs,
+            (timing["lines"], shape[1]),
+        )
 
     def _init_deswath(self, swaths: list[str], read, attrs: dict) -> None:
         """The geometry of the swaths merged: each one deburst, then placed by its own first line and first sample.
@@ -200,6 +252,29 @@ class Sentinel1SLC(SARProduct):
         """The subswaths the product holds, for ``swath=``."""
         return list(self._files)
 
+    def units(self, by: str = "burst"):
+        """Every piece of the product as its own :class:`Sentinel1SLC`, one swath after the other -- the loop to run a
+        detector over when what matters is each look at the sea and not one seamless image: ``by="burst"`` yields every
+        burst of every swath as acquired (``burst=``), ``by="swath"`` every deburst swath. Each unit has its own metadata,
+        transformer and ``raw``, and shares this product's source (closing a unit leaves it open).
+
+        The pieces overlap -- a burst in time (about a tenth), a swath in range -- so a ship in an overlap is in two units,
+        seen twice, a few seconds apart: geocode the detections (``transformer``) and merge those on the same spot. The
+        attrs of a burst say which of its lines are the ones the deburst image takes from it (``supplies``) and where it
+        starts in that image (``row``)."""
+        if by not in ("burst", "swath"):
+            raise ValueError(f"by is 'burst' or 'swath', not {by!r}")
+        if self._burst is not None:
+            yield self
+            return
+        for name in self._swath_names if self._deswath else [self._swath]:
+            if by == "swath":
+                yield Sentinel1SLC(SharedSource(self._source), swath=name, deburst=self._deburst, deswath=False)
+                continue
+            count = len(parsing.read_timing(self._source, next(iter(self._files[name].values()))["annotation"])["burst_times"])
+            for b in range(count):
+                yield Sentinel1SLC(SharedSource(self._source), swath=name, burst=b)
+
     @cached_property
     def terrain_transformer(self):
         """The geolocation grid as the product ships it: each point's latitude / longitude at the grid's own ``height``
@@ -207,7 +282,7 @@ class Sentinel1SLC(SARProduct):
         surface, where a ship is; this one is for a target at the grid's height (a point on the terrain it describes)."""
         if self._deswath:
             return parsing.build_mosaic_transformer(self._mosaic_points)
-        return parsing.build_transformer(self._points, self._timing, self._deburst)
+        return parsing.build_transformer(self._points, self._timing, self._deburst or self._burst is not None)
 
     @property
     def mode(self) -> str:
@@ -229,6 +304,11 @@ class Sentinel1SLC(SARProduct):
         return coalesce(stacked, starts, timing["lines"]).chunk({"band": -1, "x": tw, "y": th}), merged
 
     def _open_raw(self, tile: int | tuple[int, int], overview: int = 1) -> xarray.DataArray:
+        if self._burst is not None:
+            lines, first = self._timing["lines"], self._burst * self._timing["lines"]
+            stacked, merged = self._open_swath(self._swath, None, self._timing, tile, overview)
+            da = stacked.isel(y=slice(first, first + lines))
+            return keep_open(da.assign_coords(y=numpy.arange(lines) + 0.5), merged)
         if not self._deswath:
             da, merged = self._open_swath(self._swath, parsing.burst_starts(self._timing), self._timing, tile, overview)
             return keep_open(da, merged)
