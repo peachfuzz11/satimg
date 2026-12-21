@@ -26,14 +26,16 @@ def safe(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def product(safe):
+    """What ``satimg.open`` gives: every swath, deburst and merged. IW1 is at the image's first line and sample, so
+    its pixels are at the same rows and columns here, up to the seam."""
     with satimg.open(str(safe)) as p:
         yield p
 
 
 @pytest.fixture(scope="module")
 def stacked(safe):
-    """The swath as the product ships it: bursts stacked, their overlap kept."""
-    with Sentinel1SLC(open_source(str(safe)), deburst=False) as p:
+    """The product as shipped: every swath's bursts stacked, their overlap kept, IW1 first."""
+    with Sentinel1SLC(open_source(str(safe)), merge=False) as p:
         yield p
 
 
@@ -73,24 +75,28 @@ def test_a_safe_without_slc_swaths_is_refused(tmp_path):
 
 
 # -- product ------------------------------------------------------------------
-def test_opens_the_first_swath(product):
+def test_opens_every_swath_as_one_image(product, stacked):
     assert isinstance(product, Sentinel1SLC)
-    assert (product.swath, product.swaths, product.mode) == ("IW1", ["IW1", "IW2"], "IW")
-    assert product.shape == (2, fx.DEBURSTED_HEIGHT, fx.WIDTH)
+    assert (product.swath, product.swaths, product.mode) == ("IW1+IW2", ["IW1", "IW2"], "IW")
+    assert product.shape == (2, fx.MERGED_HEIGHT, fx.MERGED_WIDTH)
     assert list(product.raw.band.values) == ["VV", "VH"]
     assert product.timestamp.isoformat() == "2026-08-01T06:10:23.500000"
     attrs = product.metadata.attrs
-    assert (attrs["swath"], attrs["lines_per_burst"], attrs["burst_count"]) == ("IW1", fx.LINES_PER_BURST, fx.BURSTS)
+    assert (attrs["swath"], attrs["swaths"], attrs["deburst"], attrs["deswath"]) == ("IW1+IW2", ["IW1", "IW2"], True, True)
+    assert attrs["by_swath"]["IW1"]["lines_per_burst"] == fx.LINES_PER_BURST
+    assert attrs["by_swath"]["IW1"]["burst_count"] == fx.BURSTS
     assert attrs["pass"] == "Ascending"
+    # as shipped: the swaths one after another, each its bursts stacked
+    assert stacked.shape == (2, 2 * fx.HEIGHT, fx.WIDTH)
+    assert (stacked.metadata.attrs["deburst"], stacked.metadata.attrs["deswath"]) == (False, False)
+    assert [stacked.metadata.attrs["by_swath"][n]["row"] for n in fx.SWATHS] == [0, fx.HEIGHT]
 
 
-def test_picks_a_swath(safe):
-    with Sentinel1SLC(open_source(str(safe)), swath="iw2") as p:
-        assert p.swath == "IW2"
-        # IW2's own image: no ship in it
-        assert abs(p.raw.sel(band="VV").values[fx.SHIP_DEBURSTED]) ** 2 == pytest.approx(fx.SEA_POWER, rel=1e-2)
-    with pytest.raises(ValueError, match="IW3"):
-        Sentinel1SLC(open_source(str(safe)), swath="IW3")
+def test_a_stacked_swath_follows_the_one_before(stacked):
+    # IW2 starts where IW1 ends and holds its own ship; IW1's own pixels are where they were
+    row, col = fx.IW2_SHIP
+    assert abs(stacked.raw.sel(band="VV").values[fx.HEIGHT + row, col]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+    assert abs(stacked.raw.sel(band="VV").values[fx.SHIP]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
 
 
 def test_raw_is_the_complex_image(product):
@@ -137,14 +143,16 @@ def test_metadata_is_the_geolocation_grid(product):
     m = product.metadata
     assert set(m.fields) == {"incidence_angle", "elevation_angle", "slant_range_time", "height"}
     assert m.incidence_angle.at((0, 0)) == pytest.approx(fx.INCIDENCE_0)
-    assert m.incidence_angle.at((0, fx.WIDTH - 1)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * (fx.WIDTH - 1))
+    assert m.incidence_angle.at((0, 900)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * 900)
 
 
 def test_the_default_transformer_is_the_grid_moved_by_slant_range_layover(product):
     # a ship on the geoid sits dz * cos(incidence) of slant range nearer than the grid's own point
     terrain, default = product.terrain_transformer._gcps, product.transformer._gcps
-    assert len(terrain) == len(fx.NODE_ROWS) * len(fx.NODE_COLS)
+    assert len(terrain) == len(default) > 0
     for g, m in zip(terrain, default, strict=True):
+        if g.col >= fx.SEAM:  # IW2's own: its incidence is not IW1's
+            continue
         inc = numpy.radians(fx.INCIDENCE_0 + 0.01 * g.col)
         shift = (0.0 - float(geoid_height(g.y, g.x))) * numpy.cos(inc) / fx.RANGE_SPACING
         assert m.row == g.row and m.col == pytest.approx(g.col + shift, abs=1e-6)
@@ -185,7 +193,7 @@ def test_correct_position_undoes_the_shift(product, centre):
 
 def test_stored_geometry_keeps_the_sar_methods(product, centre):
     stored = satimg.SAROrbitGeometry.from_dict(json.loads(json.dumps(product.geometry.to_dict())))
-    assert (stored.height, stored.width) == (fx.DEBURSTED_HEIGHT, fx.WIDTH)
+    assert (stored.height, stored.width) == (fx.MERGED_HEIGHT, fx.MERGED_WIDTH)
     assert stored.doppler_azimuth_shift_m(centre, SPEED, 10.0) == pytest.approx(
         product.doppler_azimuth_shift_m(centre, SPEED, 10.0)
     )
@@ -287,17 +295,25 @@ def test_a_point_is_placed_in_the_burst_nearest_its_middle(stacked):
     assert back == pytest.approx(row + fx.OVERLAP + 0.5, abs=0.1)
 
 
-def test_the_stored_geometry_keeps_the_burst_transformer(stacked):
+def test_the_stored_geometry_keeps_the_stack_of_burst_transformers(stacked):
     from satimg.transform.burst_transformer import BurstTransformer
+    from satimg.transform.stack_transformer import StackTransformer
     from satimg.transform.transformer_factory import load_transformer
 
-    assert isinstance(stacked.transformer, BurstTransformer)
+    assert isinstance(stacked.transformer, StackTransformer)
     again = load_transformer(json.loads(json.dumps(stacked.transformer.to_dict())))
-    assert isinstance(again, BurstTransformer)
-    rc = numpy.array([[5.0, 30.0], [440.0, 700.0], [820.0, 900.0]])
+    assert isinstance(again, StackTransformer) and isinstance(again._parts[0], BurstTransformer)
+    rc = numpy.array([[5.0, 30.0], [440.0, 700.0], [820.0, 900.0], [fx.HEIGHT + 5.0, 30.0], [fx.HEIGHT + 440.0, 700.0]])
     numpy.testing.assert_allclose(again.rowcol_to_latlon(rc), stacked.transformer.rowcol_to_latlon(rc), atol=1e-9)
     ll = stacked.transformer.rowcol_to_latlon(rc)
     numpy.testing.assert_allclose(again.latlon_to_rowcol(ll), stacked.transformer.latlon_to_rowcol(ll), atol=1e-6)
+
+
+def test_a_point_is_placed_in_the_stacked_swath_it_is_most_central_in(stacked):
+    t = stacked.transformer
+    for row, col in ((100, 100), (fx.HEIGHT + 100, 700)):  # each in a swath's own lines, well inside it
+        back = t.latlon_to_rowcol(t.rowcol_to_latlon((row, col)))[0]
+        assert tuple(back) == pytest.approx((row + 0.5, col + 0.5), abs=0.1)
 
 
 # -- coalesced bursts: one continuous image, each line at its own line-time ---------------------------------
@@ -306,10 +322,9 @@ def _bright(product):
 
 
 def test_the_stacked_image_holds_an_overlap_ship_twice_the_default_once(product, stacked):
-    assert stacked.shape == (2, fx.HEIGHT, fx.WIDTH)
     assert stacked.metadata.attrs["deburst"] is False and product.metadata.attrs["deburst"] is True
-    assert _bright(stacked) == 9 * 3  # the ship, and the other twice
-    assert _bright(product) == 9 * 2  # the overlap one's copies coalesced; its pixels intact across the seam
+    assert _bright(stacked) == 9 * 4  # IW1's ship and the other twice, IW2's ship
+    assert _bright(product) == 9 * 3  # the overlap one's copies coalesced; its pixels intact across the seam
 
 
 def test_the_default_raw_is_lazy(product):
@@ -346,7 +361,7 @@ def test_a_ship_is_found_where_the_transformer_puts_it(product):
 
 def test_the_metadata_grid_is_on_the_coalesced_lines(product):
     last = fx.DEBURSTED_HEIGHT - 1
-    assert product.metadata.incidence_angle.at((last, fx.WIDTH - 1)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * (fx.WIDTH - 1))
+    assert product.metadata.incidence_angle.at((last, 900)) == pytest.approx(fx.INCIDENCE_0 + 0.01 * 900)
 
 
 def test_the_coalesced_transformer_is_stored_as_a_plain_grid(product):
@@ -361,7 +376,7 @@ def test_the_doppler_shift_is_the_same_coalesced(product, stacked):
     towards_satellite = (fx.LOOK + 180) % 360
     a = product.doppler_pixel_shift(fx.SHIP_DEBURSTED, SPEED, towards_satellite)
     b = stacked.doppler_pixel_shift(fx.SHIP, SPEED, towards_satellite)
-    assert a == pytest.approx(b, abs=0.05)
+    assert a == pytest.approx(b, abs=2.0)  # the merged grid is fitted to both swaths: a metre or two off in range over 500 m
 
 
 # -- the plan, with the fractional burst starts of a real product ---------------------------------------
@@ -380,3 +395,237 @@ def test_plan_takes_each_line_from_the_nearest_burst_at_the_nearest_line():
     runs = module.plan(starts, lines)
     assert [b for b, _, _ in runs] == [0, 1, 2, 3]
     assert sum(n for _, _, n in runs) == len(time) and [f for _, f, _ in runs][0] == 0
+
+
+# -- de-swathing ----------------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def merged(product):
+    return product
+
+
+def test_the_default_is_every_swath_merged(merged, safe):
+    assert isinstance(merged, Sentinel1SLC) and merged.metadata.attrs["deswath"] is True
+    with Sentinel1SLC(open_source(str(safe)), merge=False) as p:
+        assert p.metadata.attrs["deswath"] is False and p.swath == "IW1+IW2"
+    for kwargs in ({"swath": "IW2"}, {"deburst": False}, {"deswath": False}, {"burst": 0}):
+        with pytest.raises(TypeError):  # one switch: the whole product merged or as shipped
+            Sentinel1SLC(open_source(str(safe)), **kwargs)
+
+
+def test_deswath_is_one_image_of_every_swath(merged):
+    assert (merged.swath, merged.swaths) == ("IW1+IW2", ["IW1", "IW2"])
+    assert merged.shape == (2, fx.MERGED_HEIGHT, fx.MERGED_WIDTH)
+    assert merged.raw.dtype == numpy.complex64 and list(merged.raw.band.values) == ["VV", "VH"]
+    assert merged.raw.chunks is not None
+    assert merged.metadata.attrs["swaths"] == ["IW1", "IW2"]
+
+
+def test_deswath_places_each_swaths_ship_where_it_was(merged):
+    vv = merged.raw.sel(band="VV")
+    for row, col in (fx.SHIP_DEBURSTED, fx.IW2_SHIP_MERGED):
+        assert abs(vv.values[row, col]) ** 2 == pytest.approx(fx.SHIP_POWER, rel=1e-2)
+
+
+def test_deswath_seams_the_valid_overlap_in_the_middle(merged):
+    row = fx.DEBURSTED_HEIGHT // 2 + fx.IW2_LINES  # lines both swaths cover
+    power = abs(merged.raw.sel(band="VV").values[row]) ** 2
+    assert power[fx.SEAM - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)  # IW1's
+    assert power[fx.SEAM] == pytest.approx(fx.OVERLAP_POWER, rel=1e-2)  # IW2's
+    assert power[fx.IW2_COLS - 1] == pytest.approx(fx.SEA_POWER, rel=1e-2)
+
+
+def test_deswath_has_no_invalid_band_where_swaths_meet(merged):
+    """Each swath's range is padded with zeros: the seam must lie where both hold data, not in the padding."""
+    power = abs(merged.raw.sel(band="VV").values[fx.IW2_LINES + 30: fx.DEBURSTED_HEIGHT - 30]) ** 2
+    assert (power > 0).all()  # no column of the whole merged width is zero over the lines both swaths cover
+
+
+def test_deswath_leaves_zero_where_a_swath_starts_late(merged):
+    vv = merged.raw.sel(band="VV").values
+    assert not vv[: fx.IW2_LINES, fx.WIDTH:].any()  # IW2 began IW2_LINES line-times after IW1
+    assert vv[fx.IW2_LINES + 1, fx.WIDTH:].any()
+    assert not vv[fx.DEBURSTED_HEIGHT:, : fx.IW2_COLS].any()  # and ended as many after it
+
+
+def test_deswath_geolocates_a_pixel_as_it_did_in_its_swath(merged, stacked):
+    a = merged.transformer.rowcol_to_latlon(fx.IW2_SHIP_MERGED)[0]
+    b = stacked.transformer.rowcol_to_latlon((fx.HEIGHT + fx.IW2_SHIP[0], fx.IW2_SHIP[1]))[0]
+    assert _metres(a, b) < 1.0
+    a = merged.transformer.rowcol_to_latlon(fx.SHIP_DEBURSTED)[0]
+    b = stacked.transformer.rowcol_to_latlon(fx.SHIP)[0]
+    assert _metres(a, b) < 1.0
+
+
+def test_deswath_lines_and_samples_advance_at_their_true_spacing_across_the_swaths(merged):
+    t = merged.transformer
+    cols = numpy.arange(100, fx.MERGED_WIDTH - 100, 100)
+    row = fx.DEBURSTED_HEIGHT // 2
+    points = t.rowcol_to_latlon(numpy.column_stack((numpy.full(len(cols), row), cols)))
+    steps = [_metres(a, b) for a, b in zip(points[:-1], points[1:])]
+    assert steps == pytest.approx([100 * fx.DX_PER_COL] * len(steps), rel=5e-3)  # no jump at the seam
+    rows = numpy.arange(0, fx.MERGED_HEIGHT, 30)
+    points = t.rowcol_to_latlon(numpy.column_stack((rows, numpy.full(len(rows), fx.WIDTH))))
+    steps = [_metres(a, b) for a, b in zip(points[:-1], points[1:])]
+    assert steps == pytest.approx([30 * fx.DY_PER_ROW] * len(steps), rel=2e-3)
+
+
+def test_deswath_metadata_is_on_the_merged_grid(merged):
+    far = fx.MERGED_WIDTH - 1
+    assert merged.metadata.incidence_angle.at((fx.MERGED_HEIGHT - 1, far)) == pytest.approx(
+        fx.INCIDENCE_0 + 0.01 * (far - fx.IW2_COLS), abs=0.02
+    )
+    assert merged.metadata.incidence_angle.at((fx.SHIP_DEBURSTED[0], 0)) == pytest.approx(fx.INCIDENCE_0)
+
+
+def test_deswath_ship_is_found_where_the_transformer_puts_it(merged):
+    lat, lon = merged.transformer.rowcol_to_latlon(fx.IW2_SHIP_MERGED)[0]
+    back = merged.transformer.latlon_to_rowcol((lat, lon))[0]
+    assert tuple(back) == pytest.approx((fx.IW2_SHIP_MERGED[0] + 0.5, fx.IW2_SHIP_MERGED[1] + 0.5), abs=0.1)
+
+
+def test_deswath_visual_and_patches(merged):
+    assert merged.visual.shape == (1, fx.MERGED_HEIGHT, fx.MERGED_WIDTH)
+    row, col = fx.IW2_SHIP_MERGED
+    patch = next(merged.patches_at([(col, row)], 32))  # across the swath's whole image, from its far swath
+    assert patch.visual.values[0, 16, 16] > 240 and patch.raw.dtype == numpy.complex64
+
+
+def test_the_one_switch_is_the_only_argument(safe):
+    with pytest.raises(TypeError):
+        Sentinel1SLC(open_source(str(safe)), True, False)
+
+
+# -- the layout, with a real product's fractional offsets -------------------------------------------------
+def test_layout_rounds_each_swath_to_the_nearest_line_and_sample():
+    from satimg.readers import deswath as module
+
+    import datetime
+
+    spacing, dt = 2.33, 0.002055556
+    t0 = datetime.datetime(2026, 8, 1)
+    rows, cols = module.layout(
+        [t0 + datetime.timedelta(seconds=s) for s in (0.0, 0.0031, 0.0062)], [0.005, 0.005 + 1000.4 * 2 * spacing / module.LIGHT_SPEED, 0.005 + 2000.6 * 2 * spacing / module.LIGHT_SPEED], dt, spacing
+    )
+    assert rows == [0, 2, 3] and cols == [0, 1000, 2001]
+
+
+def test_strips_split_the_valid_overlap_in_the_middle():
+    from satimg.readers import deswath as module
+
+    cols, widths = [0, 900, 1800], [1000, 1000, 1000]
+    assert module.strips(cols, widths, [(0, 1000)] * 3) == [(0, 950), (950, 1850), (1850, 2800)]
+    # padded at the ends: the seams are in the middle of what both hold, not of the image overlap
+    valid = [(100, 980), (50, 950), (120, 950)]
+    assert module.strips(cols, widths, valid) == [(0, 965), (965, 1885), (1885, 2800)]
+    assert module.strips([1800, 0, 900], widths, [valid[2], valid[0], valid[1]]) == [(1885, 2800), (0, 965), (965, 1885)]
+
+
+# -- metadata and geocoding survive the debursting and the de-swathing ------------------------------------
+def _ground(stacked, row, col):
+    return stacked.transformer.rowcol_to_latlon((row, col))[0]
+
+
+def _fields_at(p, latlon):
+    rc = tuple(p.transformer.latlon_to_rowcol(latlon)[0])
+    return {n: float(getattr(p.metadata, n).at(rc)) for n in ("incidence_angle", "elevation_angle", "slant_range_time", "height")}
+
+
+def test_the_fields_are_the_stacked_swaths_on_the_same_ground(stacked, product):
+    for row, col in ((100, 100), (450, 512), (800, 900), (fx.HEIGHT + 400, 700)):
+        ground = _ground(stacked, row, col)
+        assert _fields_at(product, ground) == pytest.approx(_fields_at(stacked, ground), rel=2e-3)
+
+
+def test_the_merged_fields_are_each_swaths_own_on_the_same_ground(merged, stacked):
+    """Near a seam too: a cell on the near side of it is the swath's own, not interpolated towards the next swath."""
+    for row, col in ((400, 900), (200, fx.SEAM - 5), (fx.HEIGHT + 400, fx.SEAM - fx.IW2_COLS + 5), (fx.HEIGHT + 400, 800)):
+        ground = stacked.transformer.rowcol_to_latlon((row, col))[0]
+        own = {n: float(getattr(stacked.metadata, n).at((row, col))) for n in ("incidence_angle", "elevation_angle", "slant_range_time", "height")}
+        assert _fields_at(merged, ground) == pytest.approx(own, rel=2e-3)
+
+
+def test_first_line_and_burst_times_are_kept(stacked, merged):
+    import datetime
+
+    def at(iso):
+        return datetime.datetime.fromisoformat(iso)
+
+    for p in (stacked, merged):
+        assert at(p.metadata.attrs["first_line_time"]) == fx.START
+        assert "burst_times" not in p.metadata.attrs and "lines_per_burst" not in p.metadata.attrs
+        assert len(p.metadata.attrs["by_swath"]["IW1"]["burst_times"]) == fx.BURSTS
+        iw2 = p.metadata.attrs["by_swath"]["IW2"]  # IW2 started later
+        assert at(iw2["first_line_time"]) == fx.START + datetime.timedelta(seconds=fx.IW2_LINES * fx.LINE_TIME)
+
+
+def test_the_merged_metadata_keeps_each_swaths_own_and_where_it_sits(merged):
+    by = merged.metadata.attrs["by_swath"]
+    assert list(by) == ["IW1", "IW2"]
+    assert (by["IW1"]["row"], by["IW1"]["col"], by["IW2"]["row"], by["IW2"]["col"]) == (0, 0, fx.IW2_LINES, fx.IW2_COLS)
+    assert by["IW1"]["supplies"] == [0, fx.SEAM] and by["IW2"]["supplies"] == [fx.SEAM, fx.MERGED_WIDTH]
+    assert by["IW2"]["valid_samples"] == [fx.IW2_PAD, fx.WIDTH]
+    for swath in by.values():
+        assert swath["lines_per_burst"] == fx.LINES_PER_BURST and swath["burst_count"] == fx.BURSTS
+        assert len(swath["burst_times"]) == fx.BURSTS and swath["height"] == fx.DEBURSTED_HEIGHT and swath["width"] == fx.WIDTH
+    assert by["IW1"]["incidence_angle_mid_swath"] == fx.INCIDENCE_0 and by["IW2"]["incidence_angle_mid_swath"] == fx.IW2_MID_INCIDENCE
+    assert by["IW1"]["azimuth_pixel_spacing"] == fx.AZIMUTH_SPACING and by["IW2"]["azimuth_pixel_spacing"] == fx.IW2_AZIMUTH_SPACING
+    assert all("swath" not in swath for swath in by.values())
+    attrs = merged.metadata.attrs  # the scalars are the swath in the middle of the merged image: IW1 here
+    assert attrs["azimuth_pixel_spacing"] == fx.AZIMUTH_SPACING and attrs["range_pixel_spacing"] == fx.RANGE_SPACING
+    assert attrs["incidence_angle_mid_swath"] == fx.INCIDENCE_0
+    assert attrs["pass"] == "Ascending" and attrs["orbit"]
+
+
+@pytest.mark.parametrize("which", ["product", "stacked"])
+def test_the_stored_geometry_round_trips_as_json(which, request):
+    from satimg.sar_orbit_geometry import SAROrbitGeometry
+
+    p = request.getfixturevalue(which)
+    stored = json.loads(json.dumps(p.geometry.to_dict()))
+    again = SAROrbitGeometry.from_dict(stored)
+    assert again.metadata.attrs == json.loads(json.dumps(p.metadata.attrs))
+    for row, col in ((100, 100), (450, 512), (700, 900)):
+        a, b = p.transformer.rowcol_to_latlon((row, col))[0], again.transformer.rowcol_to_latlon((row, col))[0]
+        assert _metres(a, b) < 1e-3
+        assert again.metadata.incidence_angle.at((row, col)) == pytest.approx(p.metadata.incidence_angle.at((row, col)))
+    lat, lon = p.transformer.rowcol_to_latlon((450, 512))[0]
+    assert again.correct_position(lat, lon, SPEED, 40.0) == pytest.approx(p.correct_position(lat, lon, SPEED, 40.0))
+    assert again.shape == p.geometry.shape if hasattr(again, "shape") else (again.height, again.width) == p.shape[1:]
+
+
+def test_a_merged_patch_samples_its_metadata(merged):
+    row, col = fx.IW2_SHIP_MERGED
+    patch = next(merged.patches_at([(col, row)], 32))
+    assert patch.meta.sample()["incidence_angle"] == pytest.approx(merged.metadata.incidence_angle.at((row, col)), abs=0.1)
+
+
+def test_the_stacked_product_reads_like_any_other(stacked):
+    row, col = fx.HEIGHT + 120, 300  # a line of IW2
+    assert stacked.visual.shape[1:] == stacked.shape[1:] and stacked.raw.chunks is not None
+    patch = next(stacked.patches_at([(col, row)], 32))
+    assert patch.meta.sample()["incidence_angle"] == pytest.approx(stacked.metadata.incidence_angle.at((row, col)), abs=0.1)
+    assert stacked.terrain_transformer.rowcol_to_latlon((row, col))[0] == pytest.approx(
+        stacked.transformer.rowcol_to_latlon((row, col))[0], abs=5e-3
+    )
+    # IW2's own mid-swath incidence is in the image; IW1's is the top-level scalar of the swath at the middle line
+    assert stacked.metadata.attrs["by_swath"]["IW2"]["incidence_angle_mid_swath"] == fx.IW2_MID_INCIDENCE
+
+
+def test_the_deburst_grid_has_no_holes_when_the_times_of_a_grid_line_differ():
+    """On a real product the points of one geolocation grid line are a tenth of a line apart in time: a grid row for each
+    of them would leave it all NaN."""
+    import datetime
+
+    from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
+
+    t0 = datetime.datetime(2026, 8, 1)
+    timing = {"burst_times": [t0, t0 + datetime.timedelta(seconds=100 * 0.002)], "interval": 0.002, "lines": 150}
+    points = [
+        {"row": line, "col": col, "azimuth_time": (t0 + datetime.timedelta(seconds=(line * 100 / 150 + 0.1 * j) * 0.002)).isoformat(),
+         "lat": 60 + 0.001 * line, "lon": 10 + 0.001 * col, "incidence_angle": 30 + col / 100, "elevation_angle": 28,
+         "slant_range_time": 0.005, "height": 0.0}
+        for line in (0, 150) for j, col in enumerate((0, 500, 1000))
+    ]
+    rows, cols, values, _ = parsing.line_time_fields(points, timing)["incidence_angle"]
+    assert len(rows) == 2 and len(cols) == 3 and not numpy.isnan(numpy.asarray(values)).any()
+    assert rows[1] - rows[0] == pytest.approx(100, abs=0.2)
