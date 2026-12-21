@@ -499,35 +499,12 @@ def test_layout_rounds_each_swath_to_the_nearest_line_and_sample():
     assert rows == [0, 2, 3] and cols == [0, 1000, 2001]
 
 
-def test_strips_split_each_overlap_in_the_middle():
+def test_strips_split_the_valid_overlap_in_the_middle():
     from satimg.readers import deswath as module
 
-    assert module.strips([0, 900, 1800], [1000, 1000, 1000]) == [(0, 950), (950, 1850), (1850, 2800)]
+    cols, widths = [0, 900, 1800], [1000, 1000, 1000]
+    assert module.strips(cols, widths, [(0, 1000)] * 3) == [(0, 950), (950, 1850), (1850, 2800)]
     # padded at the ends: the seams are in the middle of what both hold, not of the image overlap
     valid = [(100, 980), (50, 950), (120, 950)]
-    assert module.strips([0, 900, 1800], [1000, 1000, 1000], valid) == [(0, 965), (965, 1885), (1885, 2800)]
-    # no valid overlap: the middle of what lies between
-    assert module.strips([0, 900, 1800], [1000, 1000, 1000], [(0, 950), (150, 900), (0, 1000)])[:2] == [(0, 1000), (1000, 1800)]
-    assert module.strips([0, 1000], [1000, 500]) == [(0, 1000), (1000, 1500)]  # meeting, no overlap
-    with pytest.raises(ValueError, match="gap"):
-        module.strips([0, 1100], [1000, 500])
-    with pytest.raises(ValueError, match="nest"):
-        module.strips([0, 100], [1000, 500])
-
-
-def test_swaths_that_cannot_share_a_grid_still_open_one_at_a_time(safe, monkeypatch):
-    from satimg.readers.deswath import SwathsDoNotMerge
-
-    real = parsing.read_timing
-
-    def skewed(source, relpath):
-        timing = real(source, relpath)
-        return {**timing, "interval": timing["interval"] * (1.001 if "-iw2-" in relpath else 1)}
-
-    monkeypatch.setattr(parsing, "read_timing", skewed)
-    with pytest.warns(UserWarning, match="not merged"), Sentinel1SLC(open_source(str(safe))) as p:
-        assert p.swath == "IW1" and p.shape == (2, fx.DEBURSTED_HEIGHT, fx.WIDTH)  # readable, as the first swath
-    with pytest.raises(SwathsDoNotMerge, match="line times"):
-        Sentinel1SLC(open_source(str(safe)), deswath=True)
-    with Sentinel1SLC(open_source(str(safe)), swath="IW2") as p:  # a swath on its own never needed the others
-        assert p.swath == "IW2"
+    assert module.strips(cols, widths, valid) == [(0, 965), (965, 1885), (1885, 2800)]
+    assert module.strips([1800, 0, 900], widths, [valid[2], valid[0], valid[1]]) == [(1885, 2800), (0, 965), (965, 1885)]

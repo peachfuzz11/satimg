@@ -59,8 +59,7 @@ def swath_files(source: Source) -> dict[str, dict[str, dict[str, str]]]:
 def read_timing(source: Source, relpath: str) -> dict:
     """A swath annotation's burst layout: ``lines`` per burst, each burst's
     first-line ``burst_times``, the ``interval`` between lines (seconds) and the ``slant_range_time`` of the first
-    sample (two-way, seconds); ``valid`` the ``(first, stop)`` samples that hold data in every burst (None if the annotation
-    has no ``firstValidSample`` / ``lastValidSample``)."""
+    sample (two-way, seconds); ``valid`` the ``(first, stop)`` samples that hold data in every burst."""
     with source.open(relpath) as f:
         root = ElementTree.parse(f).getroot()
     return {
@@ -75,15 +74,14 @@ def read_timing(source: Source, relpath: str) -> dict:
     }
 
 
-def _valid_samples(root) -> tuple[int, int] | None:
+def _valid_samples(root) -> tuple[int, int]:
+    """The samples every burst has data in: each burst's ``firstValidSample`` / ``lastValidSample`` is a list, one per line
+    (-1 for a line with no data)."""
     firsts, lasts = [], []
     for burst in root.findall(".//swathTiming/burstList/burst"):
-        first, last = burst.findtext("firstValidSample"), burst.findtext("lastValidSample")
-        if first is None or last is None:
-            return None
-        firsts += [v for v in map(int, first.split()) if v >= 0]
-        lasts += [v for v in map(int, last.split()) if v >= 0]
-    return (max(firsts), min(lasts) + 1) if firsts and lasts else None
+        firsts += [v for v in map(int, burst.findtext("firstValidSample").split()) if v >= 0]
+        lasts += [v for v in map(int, burst.findtext("lastValidSample").split()) if v >= 0]
+    return max(firsts), min(lasts) + 1
 
 
 def _line_times(points: list[dict], timing: dict) -> list[dict]:

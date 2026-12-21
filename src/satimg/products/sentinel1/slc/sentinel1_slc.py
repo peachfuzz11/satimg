@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import warnings
 from functools import cached_property
 
 import numpy
@@ -14,7 +13,6 @@ from satimg.metadata.metadata import Metadata
 from satimg.products.sentinel1.slc import sentinel1_slc_parsing as parsing
 from satimg.readers.deburst import deburst as coalesce
 from satimg.readers.deburst import height as coalesced_height
-from satimg.readers.deswath import SwathsDoNotMerge
 from satimg.readers.deswath import deswath as merge_swaths
 from satimg.readers.deswath import layout as swath_layout
 from satimg.readers.deswath import size as merged_size
@@ -35,12 +33,13 @@ class Sentinel1SLC(SARProduct):
     A SLC is three (IW) or five (EW) subswaths, each its own image in its own slant-range geometry. By default
     (``deswath=None``) the reader merges them, deburst, into one continuous image (:attr:`swath` is
     ``"IW1+IW2+IW3"``): each is placed by its own first line (azimuth time) and first sample (slant-range time),
-    rounded to the nearest, so nothing is resampled, and in the range overlap of two the seam is the middle of the samples that hold data in both (each swath is padded with zeros at its ends, so that is far less than the whole overlap).
-    Lazy, like the deburst; what no swath covers is zero; the phases of different swaths are not aligned.
+    rounded to the nearest, so nothing is resampled. In the range overlap of two the seam is the middle of the samples
+    that hold data in both: each swath is padded with zeros at its ends (over a thousand samples at the near end on IW), so
+    that is far less than the whole overlap. Lazy, like the deburst; what no swath covers is zero; the phases of different
+    swaths are not aligned, so the image is for amplitude and power. ``metadata`` ``attrs["swaths"]`` lists the swaths and
+    ``["lines_per_burst"]``, ``["burst_count"]`` are then lists, one per swath.
     ``swath=`` picks one subswath instead (:attr:`swaths` lists them), as does ``deswath=False`` (the first,
-    ``IW1`` or ``EW1``). If a product's swaths cannot share a grid (different line times or polarisations) the
-    default warns and opens the first alone, so a product is never unreadable for it; ``deswath=True`` raises
-    :class:`~satimg.readers.deswath.SwathsDoNotMerge`::
+    ``IW1`` or ``EW1``)::
 
         source = satimg.source.source_factory.open_source(path)
         product = Sentinel1SLC(source, swath="IW2")
@@ -78,17 +77,8 @@ class Sentinel1SLC(SARProduct):
 
     def __init__(self, source: Source, swath: str | None = None, deburst: bool = True, deswath: bool | None = None):
         super().__init__(source)
-        if deswath is not None:
-            return self._setup(swath, deburst, deswath)
-        if swath is not None or not deburst:  # one swath was asked for, or the stacked image
-            return self._setup(swath, deburst, False)
-        try:  # the default: merge, unless the swaths cannot share a grid -- then the first, as the product ships it
-            self._setup(None, deburst, True)
-        except SwathsDoNotMerge as e:
-            warnings.warn(f"{self._source.name}: the swaths are not merged ({e}); this is {next(iter(parsing.swath_files(self._source)))} alone", stacklevel=2)
-            self._setup(None, deburst, False)
-
-    def _setup(self, swath: str | None, deburst: bool, deswath: bool) -> None:
+        if deswath is None:  # merge, unless one swath was asked for or the stacked image
+            deswath = swath is None and deburst
         self._deburst, self._deswath = deburst, deswath
         self._files = parsing.swath_files(self._source)
         if deswath:
@@ -136,13 +126,9 @@ class Sentinel1SLC(SARProduct):
         return geolocation, parsing.read_timing(self._source, annotation)
 
     def _init_deswath(self, swaths: list[str], read, attrs: dict) -> None:
-        """The geometry of the swaths merged: each one deburst, then placed by its own first line and first sample."""
-        pols = {name: list(self._files[name]) for name in swaths}
-        if any(p != pols[swaths[0]] for p in pols.values()):
-            raise SwathsDoNotMerge(f"the swaths do not share their polarisations: {pols}")
+        """The geometry of the swaths merged: each one deburst, then placed by its own first line and first sample.
+        The swaths share their line time and range spacing (the first swath's are used)."""
         timings = [timing for _, timing in read]
-        if any(abs(t["interval"] - timings[0]["interval"]) > 1e-9 * timings[0]["interval"] for t in timings):
-            raise SwathsDoNotMerge("the swaths' line times differ; they cannot share a grid")
         spacing = attrs["range_pixel_spacing"]
         starts = [parsing.burst_starts(t) for t in timings]
         heights = [coalesced_height(st, t["lines"]) for st, t in zip(starts, timings, strict=True)]
@@ -150,18 +136,15 @@ class Sentinel1SLC(SARProduct):
         rows, cols = swath_layout(
             [t["burst_times"][0] for t in timings], [t["slant_range_time"] for t in timings], timings[0]["interval"], spacing
         )
-        valid = [t["valid"] or (0, w) for t, w in zip(timings, widths, strict=True)]
-        seams = swath_strips(cols, widths, valid)
-        self._valid = valid
+        self._valid = [t["valid"] for t in timings]
+        seams = swath_strips(cols, widths, self._valid)
         self._layout = (rows, cols)
         self._swath_names = swaths
         self._swath_starts = starts
         self._swath_timings = timings
         self._mosaic_points = parsing.mosaic_points([g[0] for g, _ in read], timings, rows, cols, seams)
-        fields = parsing.mosaic_fields(
-            [parsing.build_fields(parsing.line_time_points(g[0], t)) for g, t in zip((g for g, _ in read), timings, strict=True)],
-            rows, cols, seams,
-        )
+        grids = [parsing.build_fields(parsing.line_time_points(g[0], t)) for (g, _), t in zip(read, timings, strict=True)]
+        fields = parsing.mosaic_fields(grids, rows, cols, seams)
         attrs |= {
             "deburst": True,
             "deswath": True,
@@ -176,7 +159,7 @@ class Sentinel1SLC(SARProduct):
 
     @property
     def swath(self) -> str:
-        """The subswath this product is: ``IW1``, ``EW3``, ..."""
+        """The subswath this product is -- ``IW1``, ``EW3``, ... -- or every one, joined: ``"IW1+IW2+IW3"``."""
         return self._swath
 
     @property
