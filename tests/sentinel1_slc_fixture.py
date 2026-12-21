@@ -51,6 +51,8 @@ IW2_COLS, IW2_LINES = 900, 7
 #: samples of invalid (zero) padding at IW1's far end and at IW2's near end, as on a real swath, where the padding is
 #: over a thousand samples: the two share only the valid samples ``IW2_COLS + IW2_PAD`` to ``WIDTH - IW1_PAD``
 IW1_PAD, IW2_PAD = 24, 60
+#: what differs between swaths on a real product: IW2's own mid-swath incidence and azimuth pixel spacing
+IW2_MID_INCIDENCE, IW2_AZIMUTH_SPACING = INCIDENCE_0 + 3.0, AZIMUTH_SPACING - 0.2
 #: the merged image's seam: the middle of the valid overlap
 SEAM = ((IW2_COLS + IW2_PAD) + (WIDTH - IW1_PAD) + 1) // 2
 #: a ship in IW2 (stacked line, sample), and what IW2's first ``WIDTH - IW2_COLS`` samples -- the overlap with IW1 --
@@ -108,7 +110,7 @@ def _manifest() -> str:
 """
 
 
-def _annotation(col_offset: int, lines_late: int, valid: tuple[int, int]) -> str:
+def _annotation(col_offset: int, lines_late: int, valid: tuple[int, int], mid_incidence: float, azimuth_spacing: float) -> str:
     to_latlon = Transformer.from_crs(EPSG, 4326, always_xy=True)
     heights = (0.0,)
     inc = numpy.deg2rad(INCIDENCE_0)
@@ -143,8 +145,8 @@ def _annotation(col_offset: int, lines_late: int, valid: tuple[int, int]) -> str
 <product>
 <generalAnnotation><productInformation><pass>Ascending</pass><platformHeading>{PLATFORM_HEADING - 360}</platformHeading></productInformation>
 <orbitList count="{len(times)}">{orbits}</orbitList></generalAnnotation>
-<imageAnnotation><imageInformation><incidenceAngleMidSwath>{INCIDENCE_0}</incidenceAngleMidSwath>
-<slantRangeTime>{2 * (SLANT_RANGE_0 + RANGE_SPACING * col_offset) / LIGHT_SPEED}</slantRangeTime><azimuthTimeInterval>{LINE_TIME}</azimuthTimeInterval><azimuthPixelSpacing>{AZIMUTH_SPACING}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
+<imageAnnotation><imageInformation><incidenceAngleMidSwath>{mid_incidence}</incidenceAngleMidSwath>
+<slantRangeTime>{2 * (SLANT_RANGE_0 + RANGE_SPACING * col_offset) / LIGHT_SPEED}</slantRangeTime><azimuthTimeInterval>{LINE_TIME}</azimuthTimeInterval><azimuthPixelSpacing>{azimuth_spacing}</azimuthPixelSpacing><rangePixelSpacing>{RANGE_SPACING}</rangePixelSpacing>
 <numberOfSamples>{WIDTH}</numberOfSamples><numberOfLines>{HEIGHT}</numberOfLines></imageInformation></imageAnnotation>
 <swathTiming><linesPerBurst>{LINES_PER_BURST}</linesPerBurst><samplesPerBurst>{WIDTH}</samplesPerBurst><burstList count="{BURSTS}">{bursts}</burstList></swathTiming>
 <geolocationGrid><geolocationGridPointList count="{len(points)}">{''.join(points)}</geolocationGridPointList></geolocationGrid>
@@ -178,7 +180,11 @@ def build(root) -> Path:
     for number, swath in enumerate(SWATHS):
         for index, pol in enumerate(POLS):
             stem = f"s1a-{swath.lower()}-slc-{pol}-20260801t061010-20260801t061037-059999-07aaaa-{number * 2 + index + 1:03d}"
-            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(*(IW2_COLS, IW2_LINES, (IW2_PAD, WIDTH - 1)) if swath == "IW2" else (0, 0, (0, WIDTH - IW1_PAD - 1))))
+            (safe / "annotation" / f"{stem}.xml").write_text(_annotation(*(
+                (IW2_COLS, IW2_LINES, (IW2_PAD, WIDTH - 1), IW2_MID_INCIDENCE, IW2_AZIMUTH_SPACING)
+                if swath == "IW2"
+                else (0, 0, (0, WIDTH - IW1_PAD - 1), INCIDENCE_0, AZIMUTH_SPACING)
+            )))
             with rasterio.open(
                 safe / "measurement" / f"{stem}.tiff", "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                 count=1, dtype="complex_int16",

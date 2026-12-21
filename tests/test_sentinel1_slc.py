@@ -508,3 +508,83 @@ def test_strips_split_the_valid_overlap_in_the_middle():
     valid = [(100, 980), (50, 950), (120, 950)]
     assert module.strips(cols, widths, valid) == [(0, 965), (965, 1885), (1885, 2800)]
     assert module.strips([1800, 0, 900], widths, [valid[2], valid[0], valid[1]]) == [(1885, 2800), (0, 965), (965, 1885)]
+
+
+# -- metadata and geocoding survive the debursting and the de-swathing ------------------------------------
+def _ground(stacked, row, col):
+    return stacked.transformer.rowcol_to_latlon((row, col))[0]
+
+
+def _fields_at(p, latlon):
+    rc = tuple(p.transformer.latlon_to_rowcol(latlon)[0])
+    return {n: float(getattr(p.metadata, n).at(rc)) for n in ("incidence_angle", "elevation_angle", "slant_range_time", "height")}
+
+
+def test_the_fields_are_the_stacked_swaths_on_the_same_ground(stacked, product):
+    for row, col in ((100, 100), (450, 512), (800, 900)):
+        ground = _ground(stacked, row, col)
+        assert _fields_at(product, ground) == pytest.approx(_fields_at(stacked, ground), rel=1e-6)
+
+
+def test_the_merged_fields_are_each_swaths_own_on_the_same_ground(merged, product, safe):
+    """Near a seam too: a cell on the near side of it is the swath's own, not interpolated towards the next swath."""
+    with Sentinel1SLC(open_source(str(safe)), swath="IW2") as iw2:
+        for p, (row, col) in ((product, (400, 900)), (product, (200, fx.SEAM - 5)), (iw2, (400, fx.SEAM - fx.IW2_COLS + 5)), (iw2, (400, 800))):
+            ground = p.transformer.rowcol_to_latlon((row, col))[0]
+            assert _fields_at(merged, ground) == pytest.approx(_fields_at(p, ground), rel=2e-3)
+
+
+def test_first_line_and_burst_times_are_kept(product, stacked, merged):
+    import datetime
+
+    def at(iso):
+        return datetime.datetime.fromisoformat(iso)
+
+    for p in (product, stacked):
+        assert at(p.metadata.attrs["first_line_time"]) == fx.START
+        assert len(p.metadata.attrs["burst_times"]) == fx.BURSTS
+    assert at(merged.metadata.attrs["first_line_time"]) == fx.START  # IW2 started later
+    assert "burst_times" not in merged.metadata.attrs and "lines_per_burst" not in merged.metadata.attrs
+    iw2 = merged.metadata.attrs["by_swath"]["IW2"]
+    assert at(iw2["first_line_time"]) == fx.START + datetime.timedelta(seconds=fx.IW2_LINES * fx.LINE_TIME)
+
+
+def test_the_merged_metadata_keeps_each_swaths_own_and_where_it_sits(merged):
+    by = merged.metadata.attrs["by_swath"]
+    assert list(by) == ["IW1", "IW2"]
+    assert (by["IW1"]["row"], by["IW1"]["col"], by["IW2"]["row"], by["IW2"]["col"]) == (0, 0, fx.IW2_LINES, fx.IW2_COLS)
+    assert by["IW1"]["supplies"] == [0, fx.SEAM] and by["IW2"]["supplies"] == [fx.SEAM, fx.MERGED_WIDTH]
+    assert by["IW2"]["valid_samples"] == [fx.IW2_PAD, fx.WIDTH]
+    for swath in by.values():
+        assert swath["lines_per_burst"] == fx.LINES_PER_BURST and swath["burst_count"] == fx.BURSTS
+        assert len(swath["burst_times"]) == fx.BURSTS and swath["height"] == fx.DEBURSTED_HEIGHT and swath["width"] == fx.WIDTH
+    assert by["IW1"]["incidence_angle_mid_swath"] == fx.INCIDENCE_0 and by["IW2"]["incidence_angle_mid_swath"] == fx.IW2_MID_INCIDENCE
+    assert by["IW1"]["azimuth_pixel_spacing"] == fx.AZIMUTH_SPACING and by["IW2"]["azimuth_pixel_spacing"] == fx.IW2_AZIMUTH_SPACING
+    assert all("swath" not in swath for swath in by.values())
+    attrs = merged.metadata.attrs  # the scalars are the swath in the middle of the merged image: IW1 here
+    assert attrs["azimuth_pixel_spacing"] == fx.AZIMUTH_SPACING and attrs["range_pixel_spacing"] == fx.RANGE_SPACING
+    assert attrs["incidence_angle_mid_swath"] == fx.INCIDENCE_0
+    assert attrs["pass"] == "Ascending" and attrs["orbit"]
+
+
+@pytest.mark.parametrize("which", ["product", "merged"])
+def test_the_stored_geometry_round_trips_as_json(which, request):
+    from satimg.sar_orbit_geometry import SAROrbitGeometry
+
+    p = request.getfixturevalue(which)
+    stored = json.loads(json.dumps(p.geometry.to_dict()))
+    again = SAROrbitGeometry.from_dict(stored)
+    assert again.metadata.attrs == json.loads(json.dumps(p.metadata.attrs))
+    for row, col in ((100, 100), (450, 512), (700, 900)):
+        a, b = p.transformer.rowcol_to_latlon((row, col))[0], again.transformer.rowcol_to_latlon((row, col))[0]
+        assert _metres(a, b) < 1e-3
+        assert again.metadata.incidence_angle.at((row, col)) == pytest.approx(p.metadata.incidence_angle.at((row, col)))
+    lat, lon = p.transformer.rowcol_to_latlon((450, 512))[0]
+    assert again.correct_position(lat, lon, SPEED, 40.0) == pytest.approx(p.correct_position(lat, lon, SPEED, 40.0))
+    assert again.shape == p.geometry.shape if hasattr(again, "shape") else (again.height, again.width) == p.shape[1:]
+
+
+def test_a_merged_patch_samples_its_metadata(merged):
+    row, col = fx.IW2_SHIP_MERGED
+    patch = next(merged.patches_at([(col, row)], 32))
+    assert patch.meta.sample()["incidence_angle"] == pytest.approx(merged.metadata.incidence_angle.at((row, col)), abs=0.1)

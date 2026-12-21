@@ -36,8 +36,12 @@ class Sentinel1SLC(SARProduct):
     rounded to the nearest, so nothing is resampled. In the range overlap of two the seam is the middle of the samples
     that hold data in both: each swath is padded with zeros at its ends (over a thousand samples at the near end on IW), so
     that is far less than the whole overlap. Lazy, like the deburst; what no swath covers is zero; the phases of different
-    swaths are not aligned, so the image is for amplitude and power. ``metadata`` ``attrs["swaths"]`` lists the swaths and
-    ``["lines_per_burst"]``, ``["burst_count"]`` are then lists, one per swath.
+    swaths are not aligned, so the image is for amplitude and power. ``metadata`` ``attrs`` then describe the swath in the middle of the image (``incidence_angle_mid_swath``, the pixel
+    spacings), and ``attrs["by_swath"]`` keeps each swath's own: those, its bursts (``lines_per_burst``, ``burst_count``,
+    ``burst_times``), ``first_line_time``, ``slant_range_time`` of its first sample, ``valid_samples``, where it sits in
+    the merged image (``row``, ``col``, ``height``, ``width``) and the merged samples it ``supplies``. ``attrs["swaths"]``
+    lists them, ``["first_line_time"]`` is the image's first line (every mode has it; so does ``["burst_times"]`` unless
+    merged).
     ``swath=`` picks one subswath instead (:attr:`swaths` lists them), as does ``deswath=False`` (the first,
     ``IW1`` or ``EW1``)::
 
@@ -97,13 +101,16 @@ class Sentinel1SLC(SARProduct):
         self._timestamp = meta["timestamp"]
         self._footprint = meta["footprint"]
         read = [self._read_swath(name) for name in swaths]
-        points, attrs, shape = read[0][0]
+        points, first_attrs, shape = read[0][0]
+        attrs = dict(first_attrs)  # a copy: the first swath's own attrs are kept for by_swath
         attrs |= {"swath": self._swath, "polarisations": [p.upper() for p in self._files[swaths[0]]]}
         timing = read[0][1]
         attrs |= {
             "lines_per_burst": timing["lines"],
             "burst_count": len(timing["burst_times"]),
             "azimuth_time_interval": timing["interval"],
+            "first_line_time": timing["burst_times"][0].isoformat(),
+            "burst_times": [t.isoformat() for t in timing["burst_times"]],
         }
         self._points, self._timing = points, timing
         if deswath:
@@ -125,6 +132,22 @@ class Sentinel1SLC(SARProduct):
         geolocation = parsing.read_geolocation(self._source, annotation, self._timestamp)
         return geolocation, parsing.read_timing(self._source, annotation)
 
+    @staticmethod
+    def _swath_attrs(read, row: int, col: int, supplies: tuple[int, int], height: int, width: int) -> dict:
+        """One swath's own metadata, and where it sits in the merged image: its first ``row`` and ``col``, the merged
+        samples it ``supplies``, and its deburst ``height`` and ``width``."""
+        (_, geo_attrs, _), timing = read
+        return {
+            **{k: v for k, v in geo_attrs.items() if k not in ("orbit", "pass", "platform_heading")},
+            "lines_per_burst": timing["lines"],
+            "burst_count": len(timing["burst_times"]),
+            "burst_times": [t.isoformat() for t in timing["burst_times"]],
+            "first_line_time": timing["burst_times"][0].isoformat(),
+            "slant_range_time": timing["slant_range_time"],
+            "valid_samples": list(timing["valid"]),
+            "row": row, "col": col, "supplies": list(supplies), "height": height, "width": width,
+        }
+
     def _init_deswath(self, swaths: list[str], read, attrs: dict) -> None:
         """The geometry of the swaths merged: each one deburst, then placed by its own first line and first sample.
         The swaths share their line time and range spacing (the first swath's are used)."""
@@ -145,16 +168,26 @@ class Sentinel1SLC(SARProduct):
         self._mosaic_points = parsing.mosaic_points([g[0] for g, _ in read], timings, rows, cols, seams)
         grids = [parsing.build_fields(parsing.line_time_points(g[0], t)) for (g, _), t in zip(read, timings, strict=True)]
         fields = parsing.mosaic_fields(grids, rows, cols, seams)
+        # what describes one swath -- the mid-swath incidence, the pixel spacings, the bursts -- is kept per swath, with
+        # where the swath sits in the merged image; the scalars are the swath in the middle of it
+        height, width = merged_size(rows, cols, heights, widths)
+        mid = next(i for i, (first, stop) in enumerate(seams) if first <= width // 2 < stop)
+        attrs |= read[mid][0][1] | {"swath": self._swath}
+        for per_burst in ("lines_per_burst", "burst_count", "burst_times"):
+            attrs.pop(per_burst)  # there are no bursts in the merged image: see by_swath
         attrs |= {
             "deburst": True,
             "deswath": True,
             "swaths": swaths,
-            "lines_per_burst": [t["lines"] for t in timings],
-            "burst_count": [len(t["burst_times"]) for t in timings],
+            "first_line_time": min(t["burst_times"][0] for t in timings).isoformat(),
+            "by_swath": {
+                name: self._swath_attrs(read[i], rows[i], cols[i], seams[i], heights[i], widths[i])
+                for i, name in enumerate(swaths)
+            },
         }
         self._geometry = SAROrbitGeometry(
             parsing.build_mosaic_sea_level_transformer(self._mosaic_points, spacing),
-            fields, attrs, merged_size(rows, cols, heights, widths),
+            fields, attrs, (height, width),
         )
 
     @property

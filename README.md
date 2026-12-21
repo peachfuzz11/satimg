@@ -392,7 +392,7 @@ by its own first line and first sample (rounded to the nearest, so nothing is re
 in range the seam is the middle of the samples that hold data in both (each swath is zero-padded at its ends, so that is far less than
 the whole overlap). It reads and patches like any other product (`raw`, `visual`,
 `patches()`); what no swath covers is zero, the swaths' phases are not aligned (amplitude and power only), and the
-transformer and metadata are on the merged lines and samples. `swath="IW2"` (or `deswath=False`) reads one swath
+transformer and metadata are on the merged lines and samples. `metadata.attrs` keep each swath's own values in `by_swath` (mid-swath incidence, pixel spacings, bursts, first line time, where it sits in the image and the samples it supplies); the fields (`incidence_angle` ...) are each swath's own, and the stored geometry round-trips as JSON. `swath="IW2"` (or `deswath=False`) reads one swath
 instead; `deswath=True` needs `deburst=True` and takes no `swath=`. Geolocation, metadata and the
 moving-target correction are as for Sentinel-1 GRD, the sea-level transformer
 corrected for slant range (`dz * cos(incidence)`) rather than ground range.

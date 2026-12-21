@@ -149,12 +149,14 @@ def _bilinear(rows, cols, grid, row, col) -> float:
 
 def mosaic_fields(swath_fields, rows, cols, seams) -> dict:
     """The subswaths' ``build_fields`` grids (on their own deburst lines and samples) as one grid on the merged image: its
-    lines are every subswath's grid lines, its samples every subswath's grid samples that it supplies plus the seams, and a
-    cell is the supplying subswath's own grid interpolated there."""
+    lines are every subswath's grid lines, its samples every subswath's grid samples that it supplies plus the ends of
+    each strip, and a cell is the supplying subswath's own grid interpolated there."""
     names = list(swath_fields[0])
     grid_rows = sorted({float(r) + r0 for f, r0 in zip(swath_fields, rows, strict=True) for r in f[names[0]][0]})
+    # each strip's own first and last sample are nodes too, so a cell near a seam is interpolated within its own swath
+    # and not towards the next swath's node
     grid_cols = sorted(
-        {float(first) for first, _ in seams}
+        {float(c) for first, stop in seams for c in (first, stop - 1)}
         | {
             float(c) + c0
             for f, c0, (first, stop) in zip(swath_fields, cols, seams, strict=True)
