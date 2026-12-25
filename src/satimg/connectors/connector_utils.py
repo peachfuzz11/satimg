@@ -13,8 +13,13 @@ logger = logging.getLogger(__name__)
 
 
 def stream(session: requests.Session, url: str, out) -> None:
-    """Copy ``url`` into the binary file object ``out``, block by block."""
-    with session.get(url, stream=True, timeout=300) as response:
+    """Copy ``url`` into the binary file object ``out``, block by block.
+
+    The read timeout is long enough for servers that are slow to send the
+    first byte (USGS LandsatLook can take a minute or more), but short enough
+    that the session's retries (see ``make_session``) kick in on a stalled
+    request rather than waiting minutes per attempt."""
+    with session.get(url, stream=True, timeout=(15, 120)) as response:
         response.raise_for_status()
         for block in response.iter_content(chunk_size=8 << 20):
             out.write(block)
