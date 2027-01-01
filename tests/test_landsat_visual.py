@@ -88,3 +88,16 @@ class TestRender:
         raw.loc[dict(band="pan")] = _dn(landsat, 0.4)
         bright = landsat._render_visual(raw, 1).values[:, 0, 0].astype(int)
         assert (bright > plain).all()
+
+
+class TestUtmEpsg:
+    @pytest.mark.parametrize(
+        "lat, northing, epsg",
+        [
+            (45.0, 4_982_000.0, 32632),
+            (-33.9, 6_240_000.0, 32732),  # southern convention, false northing 10,000,000 m
+            (-33.9, -3_760_000.0, 32632),  # northern convention, negative northing
+        ],
+    )
+    def test_hemisphere_follows_the_northing_sign(self, lat, northing, epsg):
+        assert landsat_c2l1_parsing.utm_epsg(32, lat, northing) == epsg

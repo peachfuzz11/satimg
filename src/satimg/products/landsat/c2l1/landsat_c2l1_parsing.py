@@ -59,6 +59,16 @@ def reflectance_coefficients(mtl: dict) -> dict[str, tuple[float, float]]:
     return out
 
 
+def utm_epsg(zone: int, lat: float, northing: float) -> int:
+    """The UTM EPSG code the MTL's projection coordinates are expressed in.
+
+    The scene's latitude alone does not say: USGS gives southern scenes either with the southern
+    convention (10,000,000 m false northing, positive ``northing``: EPSG:327xx) or the northern one
+    (negative ``northing`` continuing south of the equator: EPSG:326xx). A southern scene is in the
+    northern zone exactly when its northing is negative."""
+    return (32700 if lat < 0 and northing > 0 else 32600) + zone
+
+
 def parse_mtl(source: Source) -> dict:
     """``MTL.json``'s image attrs, acquisition timestamp, footprint, and
     :class:`~satimg.transform.affine_transformer.AffineTransformer` and pan-grid ``(lines, samples)``
@@ -87,7 +97,7 @@ def parse_mtl(source: Source) -> dict:
             f"unsupported MAP_PROJECTION {proj.get('MAP_PROJECTION')!r}"
         )
     zone = int(proj["UTM_ZONE"])
-    epsg = 32600 + zone if float(proj["CORNER_UL_LAT_PRODUCT"]) >= 0 else 32700 + zone
+    epsg = utm_epsg(zone, float(proj["CORNER_UL_LAT_PRODUCT"]), float(proj["CORNER_UL_PROJECTION_Y_PRODUCT"]))
     gsd = float(proj["GRID_CELL_SIZE_PANCHROMATIC"])
     # MTL's CORNER_UL_PROJECTION_*_PRODUCT is the UL pixel's *centre*; a
     # geotransform origin is that pixel's corner, half a pixel out.
